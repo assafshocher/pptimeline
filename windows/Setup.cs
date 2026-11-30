@@ -46,12 +46,14 @@ namespace Cueweave
             var backedUp = new List<string>();
             var installed = new List<string>();
             bool restore = true;
+            bool changesStarted = false;
             try
             {
                 if (!uninstall)
                     foreach (string name in Payload)
                         File.Copy(Path.Combine(here, name), Path.Combine(work, name));
                 // Staging precedes the first change to the PowerPoint registration.
+                changesStarted = true;
                 if (wasInstalled) Detach(collection, addin);
                 foreach (string name in Payload)
                 {
@@ -79,6 +81,7 @@ namespace Cueweave
             }
             catch (Exception problem)
             {
+                if (!changesStarted) throw;
                 try
                 {
                     Detach(collection, addin);

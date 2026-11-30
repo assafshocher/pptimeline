@@ -51,7 +51,7 @@ namespace Cueweave
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.GetBaseException().Message, "Cueweave", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, "Cueweave", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }
