@@ -40,7 +40,7 @@ namespace Cueweave
                 throw new InvalidDataException("PowerPoint returned invalid slide dimensions.");
             for (int i = 0; i <= scene.LastClick; i++) {
                 scene.States.Add(i, new List<TimelineItem>());
-                if (!File.Exists(Path.Combine(folder, "state-" + i.ToString(CultureInfo.InvariantCulture) + ".png")))
+                if (!IsPreview(Path.Combine(folder, "state-" + i.ToString(CultureInfo.InvariantCulture) + ".png")))
                     throw new InvalidDataException("PowerPoint could not render state " + i + ".");
             }
             for (int i = 1; i < lines.Length; i++) {
@@ -62,6 +62,21 @@ namespace Cueweave
             }
             foreach (var list in scene.States.Values) list.Sort((a, b) => a.Z.CompareTo(b.Z));
             return scene;
+        }
+
+        // PowerPoint may leave an empty or incomplete file after a failed PNG export.
+        // Require the PNG header and positive IHDR dimensions before exposing an editable canvas.
+        static bool IsPreview(string filename)
+        {
+            if (!File.Exists(filename)) return false;
+            using (var stream = File.OpenRead(filename)) {
+                byte[] header = new byte[24];
+                byte[] png = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82 };
+                if (stream.Read(header, 0, header.Length) != header.Length) return false;
+                for (int i = 0; i < png.Length; i++) if (header[i] != png[i]) return false;
+                return (header[16] | header[17] | header[18] | header[19]) != 0 &&
+                       (header[20] | header[21] | header[22] | header[23]) != 0;
+            }
         }
 
         internal static float Number(string text)

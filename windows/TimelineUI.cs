@@ -50,6 +50,11 @@ namespace Cueweave
         [DllImport("user32.dll")]
         private static extern uint GetRawInputData(IntPtr input, uint command, IntPtr data, ref uint size, uint header);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")] private static extern uint GetMessagePos();
+        internal static Point MessagePoint
+        {
+            get { uint xy = GetMessagePos(); return new Point(unchecked((short)xy), unchecked((short)(xy >> 16))); }
+        }
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr handle);
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int w, int h, uint flags);
@@ -64,21 +69,31 @@ namespace Cueweave
         {
             if (window.Visible) SetWindowPos(window.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         }
-        // Listen for mouse buttons only while a single native placement gesture is armed.
+        // Track a single native placement and its Escape cancellation. Raw input is
+        // observe-only, so the original drawing and key events still reach PowerPoint.
         internal static bool WatchPlacement(IntPtr window, bool watch)
         {
-            var d = new Device { Page = 1, Usage = 2, Flags = watch ? 0x100u : 1u, Target = watch ? window : IntPtr.Zero };
-            return RegisterRawInputDevices(new[] { d }, 1, (uint)Marshal.SizeOf(typeof(Device)));
+            uint flags = watch ? 0x100u : 1u;  // RIDEV_INPUTSINK or RIDEV_REMOVE
+            IntPtr target = watch ? window : IntPtr.Zero;
+            var devices = new[] {
+                new Device { Page = 1, Usage = 2, Flags = flags, Target = target },
+                new Device { Page = 1, Usage = 6, Flags = flags, Target = target }
+            };
+            return RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf(typeof(Device)));
         }
-        internal static int MouseButtons(IntPtr input)
+        internal const int CancelPlacement = 1 << 16;
+        internal static int PlacementSignal(IntPtr input)
         {
             uint header = IntPtr.Size == 8 ? 24u : 16u, size = 0;
             if (GetRawInputData(input, 0x10000003, IntPtr.Zero, ref size, header) != 0 || size < header + 8 || size > 2048) return 0;
             var data = Marshal.AllocHGlobal((int)size);
             try
             {
-                if (GetRawInputData(input, 0x10000003, data, ref size, header) != size || Marshal.ReadInt32(data) != 0) return 0;
-                return (ushort)Marshal.ReadInt16(data, (int)header + 4);
+                if (GetRawInputData(input, 0x10000003, data, ref size, header) != size) return 0;
+                int type = Marshal.ReadInt32(data);
+                if (type == 0) return (ushort)Marshal.ReadInt16(data, (int)header + 4);
+                if (type == 1 && Marshal.ReadInt16(data, (int)header + 6) == 0x1b) return CancelPlacement;
+                return 0;
             }
             finally { Marshal.FreeHGlobal(data); }
         }
@@ -490,6 +505,7 @@ namespace Cueweave
             if (disposed || closing || hasMenu || host.Busy || canvas.Committing) return;
             if (canvas.Dragging) { if (WindowInput.EscapeDown) canvas.Cancel(); return; }
             if (placing && WindowInput.EscapeDown) { EndPlacement(); Sync(); }
+            if (placedDown) return;
             if (!scrub.Capture) host.Poll();
             if (host.Ended) { timer.Stop(); canvas.Hide(); bar.Hide(); Application.ExitThread(); return; }
             Sync();
@@ -517,9 +533,9 @@ namespace Cueweave
         private void RawPlacement(IntPtr input)
         {
             if (!placing) return;
-            int flags = WindowInput.MouseButtons(input);
-            if ((flags & 1) != 0 && host.Viewport.Contains(Cursor.Position)) placedDown = true;
-            if (placedDown && (flags & 2) != 0)
+            int flags = WindowInput.PlacementSignal(input);
+            if ((flags & 1) != 0 && host.Viewport.Contains(WindowInput.MessagePoint)) placedDown = true;
+            if (flags == WindowInput.CancelPlacement || (placedDown && (flags & 2) != 0))
             {
                 EndPlacement();
                 bar.BeginInvoke(new Action(() => { if (!disposed) { host.Poll(); Sync(); } }));

@@ -11,7 +11,7 @@ The **Timeline** tab also organizes individually editable shapes into named laye
 | Windows desktop PowerPoint | Cueweave preview · .NET Framework 4.8+ | [Install and use the Windows edition](docs/windows-guide.md) |
 | PowerPoint on Mac | SlideFlow Timeline 2.7 · Apple silicon and Intel | [Mac guide](docs/mac-guide.md) · [Mac verification](docs/mac-verification.md) |
 
-Download a packaged build from [GitHub Releases](../../releases). Try the [Packet delivery example](examples/Packet%20delivery.pptx). Its packet travels from sender to receiver across two clicks.
+Download a packaged build from [GitHub Releases](https://github.com/assafshocher/cueweave/releases). Try the [Packet delivery example](examples/Packet%20delivery.pptx). Its packet travels from sender to receiver across two clicks.
 
 ## Build
 

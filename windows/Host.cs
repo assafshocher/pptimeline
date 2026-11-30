@@ -150,7 +150,13 @@ namespace Cueweave
                 }
                 if (Owner == IntPtr.Zero) { Owner = editor; WindowBounds = NativeWindowInfo.Bounds(editor); }
                 var geo = Geometry();
-                if (geo == null) { Visible = false; return; } // Includes Slide Show.
+                if (geo == null) {
+                    string context = Read("geometry.tsv");
+                    if (context == "SHOW" || context == "SUSPEND" || context.StartsWith("IDLE", StringComparison.Ordinal)) {
+                        Visible = false; return;
+                    }
+                    throw new InvalidOperationException("PowerPoint could not confirm the current slide. Choose a state again when it is ready.");
+                }
                 bool newSlide = slideKey != geo.Key || Owner != editor;
                 if (newSlide || Has("insert-navigated")) {
                     Finish();
@@ -167,7 +173,7 @@ namespace Cueweave
                     UpdateOutline();
                     steps = ReadSteps();
                 }
-                if (steps == null || steps.Key != geo.Key) { Visible = false; return; }
+                if (steps == null || steps.Key != geo.Key) throw new InvalidOperationException("PowerPoint changed slides during the refresh. Choose a state again.");
                 LastClick = steps.Last;
                 if (steps.Reason != "") {
                     Finish(); Master(); Notice = steps.Reason;
@@ -202,6 +208,9 @@ namespace Cueweave
                 // Without current ownership and coordinates the overlay cannot be
                 // trusted as an editing surface. Recheck before displaying it again.
                 Master();
+                LastClick = 0;
+                Paper = Rectangle.Empty; Viewport = Rectangle.Empty;
+                WindowBounds = NativeWindowInfo.Bounds(Owner);
                 Visible = Owner != IntPtr.Zero && NativeWindowInfo.CanShow(Owner);
                 Notice = Explain(ex);
                 nextPoll = DateTime.UtcNow.AddSeconds(2);

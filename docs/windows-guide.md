@@ -21,6 +21,8 @@ Paste with **Ctrl+V**. If you want to draw a new shape or text box on the slide,
 
 In Master, select one or more native shapes, choose **Timeline → Assign to layer**, and enter a name. **Browse layers** lets you select and manage those shapes independently.
 
+If a zoomed or panned view prevents Cueweave from locating the slide canvas, choose **Fit to Window** in PowerPoint, then select the click again.
+
 ## Remove or update
 
 Close the timeline with **×** and leave PowerPoint open. For an update, run **Install Cueweave.cmd** from the newly extracted package. To remove the Windows companion and its PowerPoint registration, run **Uninstall Cueweave.cmd** from an extracted package. Presentations retain their native animations.

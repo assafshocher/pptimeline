@@ -32,8 +32,9 @@ static class Checks
             File.WriteAllText(input, string.Join("\r\n", new[] {
                 header, row, "SHAPE\t1\t8\t58\t72\t90\t70\t1\tBack\t0", "NOTICE\t1\tFlattened fill.",
                 "NOTICE\t1\tPowerPoint plays the full effect." }), new UTF8Encoding(false));
+            byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrQAAAABJRU5ErkJggg==");
             for (int state = 0; state <= 2; state++)
-                File.WriteAllBytes(Path.Combine(directory, "state-" + state + ".png"), new byte[] {1});
+                File.WriteAllBytes(Path.Combine(directory, "state-" + state + ".png"), png);
 
             TimelineScene scene = TimelineScene.Load(directory);
             Check(scene.Token == "256-61AE31" && scene.LastClick == 2 && scene.Width == 960 && scene.Height == 540, "Slide header");
@@ -50,6 +51,8 @@ static class Checks
             File.WriteAllText(input, source.Replace("SHAPE\t1\t44", "SHAPE\t3\t44"));
             Reject(() => TimelineScene.Load(directory), "an unknown state");
             File.WriteAllText(input, source);
+            File.WriteAllBytes(Path.Combine(directory, "state-2.png"), new byte[] { 1 });
+            Reject(() => TimelineScene.Load(directory), "a corrupt state preview");
             File.Delete(Path.Combine(directory, "state-2.png"));
             Reject(() => TimelineScene.Load(directory), "a missing state preview");
 
