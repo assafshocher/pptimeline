@@ -171,6 +171,7 @@ End Sub
 
 Private Sub DisconnectUnusedEvents()
     If Len(mLiveFolder) > 0 Or Len(mInsertTicket) > 0 Then Exit Sub
+    TLReleaseDragHistory Nothing
     If Not mInsertEvents Is Nothing Then Set mInsertEvents.PPT = Nothing
     Set mInsertEvents = Nothing
 End Sub
@@ -1168,6 +1169,7 @@ End Function
 
 Public Sub SFTNativeClosing(ByVal doc As Presentation)
     Dim dir As String, active As Presentation
+    TLReleaseDragHistory doc
     If mChangingScene Or mInsertActive Then Exit Sub
     On Error Resume Next
     If Len(mInsertTicket) > 0 And (doc Is mInsertDoc) Then

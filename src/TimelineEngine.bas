@@ -989,6 +989,17 @@ Private Function DragAnchor(ByRef m As TLModel, ByVal effectNo As Long) As Effec
     Next i
 End Function
 
+Public Sub TLReleaseDragHistory(ByVal closedDocument As Presentation)
+    If Not closedDocument Is Nothing Then
+        If Not (closedDocument Is dragDoc) Then Exit Sub
+    End If
+    Erase dragRecords
+    dragCount = 0
+    replaceDragSlot = 0
+    Set dragPage = Nothing
+    Set dragDoc = Nothing
+End Sub
+
 Private Function TrackedDrag(ByRef m As TLModel, ByVal item As Long, ByVal frame As Long) As Long
     Dim fx As Effect, anchor As Effect, effectNo As Long, i As Long
     On Error GoTo Untracked
