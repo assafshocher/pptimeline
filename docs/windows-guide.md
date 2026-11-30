@@ -15,7 +15,7 @@ This preview is unsigned. PowerPoint may block downloaded add-ins. If it does, u
 
 Select **After click 1**. Grab the body of a visible object, move it, and release. The preview follows the pointer. The new position is written to the current click as a native PowerPoint effect. **Start** represents the initial layout. **Master** returns to the ordinary PowerPoint canvas for slide-wide edits such as changing text.
 
-Use **+ State** to append a click. **Add Animation** inserts the following click and shifts the later clicks. Effects set to **With Previous** and **After Previous** share a click. **Delete Here** applies an exit. The preferences let you choose a motion path or an instant jump for moves and change the default entrance and exit.
+Use **+ State** to append a click. **Animate…** inserts the following click and shifts the later clicks. Effects set to **With Previous** and **After Previous** share a click. **Delete Here** applies an exit. The preferences let you choose a motion path or an instant jump for moves and change the default entrance and exit.
 
 Paste with **Ctrl+V**. If you want to draw a new shape or text box on the slide, choose **Place**, select PowerPoint’s drawing tool, and draw once. Use PowerPoint’s normal Save and Slide Show commands.
 
