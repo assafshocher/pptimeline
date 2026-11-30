@@ -4,6 +4,22 @@ permissions:
   contents: read
 
 jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run Mac host and AppKit tests
+        shell: bash
+        run: |
+          mkdir -p build/mac-tests
+          for driver in HostTests DrawingToolTests FullscreenMaster PaletteModes InsertionUI AuthoringUI; do
+            echo "::group::$driver"
+            xcrun swiftc -swift-version 5 -D TIMELINE_TESTS -framework AppKit \
+              mac/TimelineApp.swift mac/TimelineUI.swift "tests/$driver.swift" -o "build/mac-tests/$driver"
+            "build/mac-tests/$driver"
+            echo "::endgroup::"
+          done
+
   windows:
     runs-on: windows-latest
     steps:

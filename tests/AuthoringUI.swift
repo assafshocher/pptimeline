@@ -38,11 +38,14 @@ import AppKit
         var preferences:[AnimationDefaults] = []
         var moves:[(Int,String,CGPoint)] = []
         var added:[(Int,String,String,Int)] = []
-        var removed:[(Int,String)] = []
+        var removed:[(Int,String,String)] = []
+        var scopeMenus = 0, scopeFailure:Error?
+        var scopeChoice = "Only this state"
+        var whileChoosing: (() -> Void)?
         ui.onDefaultsChanged = { preferences.append($0) }
         ui.onMove = { moves.append(($0,$1.key,$2)) }
         ui.onAddAnimation = { added.append(($0,$1.key,$2,$3)) }
-        ui.onHide = { removed.append(($0,$1.key)) }
+        ui.onHide = { removed.append(($0,$1.key,$2)) }
         func show(_ index:Int) { ui.present(scene:scene,state:index,slideFrame:paper,windowFrame:host) }
         func press(_ help:String)throws {
             let button = bar.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == help }
@@ -55,6 +58,16 @@ import AppKit
         func perform(_ menu:NSMenu,_ title:String)throws {
             guard let item=menu.item(withTitle:title),item.isEnabled,let action=item.action,
                   app.sendAction(action,to:item.target,from:item) else {throw HostError("Missing enabled command " + title)}
+        }
+        ui.presentDeleteScopeForTesting = { menu in
+            scopeMenus += 1
+            do {
+                try require(menu.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title) ==
+                        ["Only this state","This and following states","Cancel"],"Delete scope choices or ordering changed")
+                try require(menu.item(withTitle:"Only this state")?.keyEquivalent == "\r","Unmodified Return should choose only this state")
+                whileChoosing?()
+                try perform(menu,scopeChoice)
+            } catch { scopeFailure = error }
         }
         show(4)
         let canvas = panels.first { $0.title == "PPTimeline state" && $0.isVisible }!
@@ -98,8 +111,12 @@ import AppKit
         try send(.leftMouseDown,CGPoint(x:65,y:50))
         try send(.leftMouseUp,CGPoint(x:65,y:50))
         try require(clicks == [front.key] && moves.isEmpty,"A click did not select the projected upper object by ID")
+        try require(ui.keyboardDeleteTarget?.key == front.key,"A numbered direct click did not authorize scoped Delete")
+        ui.requestKeyboardDelete(state:3,item:front)
+        ui.requestKeyboardDelete(state:4,item:back)
+        try require(scopeMenus == 0 && removed.isEmpty,"A different click/object received a keyboard delete")
         try send(.leftMouseDown,CGPoint(x:65,y:50))
-        try require(ui.hasStateDrag,"Canvas did not receive a direct object mouse-down")
+        try require(ui.hasStateDrag && ui.keyboardDeleteTarget == nil,"A drag kept the old Delete authorization")
         show(4)
         let destination = CGPoint(x:200,y:64)
         try require(!(try red(at:destination)),"Test target already contained the dragged artwork")
@@ -134,6 +151,10 @@ import AppKit
         let confirmed = TimelineScene(token:"qa-ack",size:size,master:image,states:[finalFrame],background:.white,backgroundImage:white)
         ui.present(scene:confirmed,state:4,slideFrame:paper,windowFrame:host)
         try require(try red(at:destination),"Confirmed geometry snapped back after drop")
+        try require(ui.keyboardDeleteTarget == nil,"A drop was authorized before native confirmation")
+        ui.resolveStateDrag()
+        ui.confirmMovedDeleteTarget(state:4,key:front.key)
+        try require(ui.keyboardDeleteTarget?.key == front.key,"The native-confirmed projected drag could not be deleted")
         try send(.leftMouseDown,destination)
         try send(.leftMouseDragged,CGPoint(x:204,y:64))
         try send(.leftMouseUp,destination)
@@ -155,8 +176,26 @@ import AppKit
         added.removeAll()
         try perform(try submenu(animation,"Emphasis"),"Grow/Shrink")
         try require(added.count == 1 && added[0].0 == 4 && added[0].1 == front.key && added[0].2 == "effect" && added[0].3 == 59,"Add animation anchor or preset")
-        try press("Add an exit at this click and preserve earlier states")
-        try require(removed.count == 1 && removed[0].0 == 4 && removed[0].1 == front.key,"State delete selected the wrong object")
+        try perform(ui.toolsMenu(),"Delete at This Click…")
+        if let scopeFailure { throw scopeFailure }
+        try require(scopeMenus == 1 && removed.count == 1 && removed[0].0 == 4 && removed[0].1 == front.key &&
+                    removed[0].2 == "hide-state","Tools deletion targeted the wrong shape, click or scope")
+        scopeChoice = "This and following states"
+        try perform(actions,"Delete Here · Wipe")
+        if let scopeFailure { throw scopeFailure }
+        try require(scopeMenus == 2 && removed.last?.2 == "hide-following","Context-menu deletion skipped the scope choice")
+        try send(.leftMouseDown,CGPoint(x:65,y:50))
+        try send(.leftMouseUp,CGPoint(x:65,y:50))
+        scopeChoice = "Cancel"
+        ui.requestKeyboardDelete(state:4,item:front)
+        if let scopeFailure { throw scopeFailure }
+        try require(scopeMenus == 3 && removed.count == 2,"Cancelling keyboard deletion wrote an exit")
+        scopeChoice = "Only this state"
+        whileChoosing = { show(3) }
+        ui.requestKeyboardDelete(state:4,item:front)
+        if let scopeFailure { throw scopeFailure }
+        try require(scopeMenus == 4 && removed.count == 2 && ui.keyboardDeleteTarget == nil,"A stale chooser wrote to a different click")
+        whileChoosing = nil
 
         // An old open menu is harmless if selection, slide, or state moved.
         show(0)
@@ -167,7 +206,7 @@ import AppKit
         try send(.leftMouseDown,CGPoint(x:280,y:165))
         try send(.leftMouseUp,CGPoint(x:280,y:165))
         try require(moves.count == 3 && !canvas.ignoresMouseEvents,"An empty click grabbed the source slide or emitted a move")
-        try press("Place one shape with a PowerPoint drawing tool")
+        try perform(ui.toolsMenu(),"Draw with PowerPoint’s Insert Tool")
         try require(canvas.ignoresMouseEvents,"Place did not arm native tool placement")
         ui.showNativeEditing()
         try require(canvas.ignoresMouseEvents && !canvas.isVisible,"Native edit retained the pointer")
@@ -199,12 +238,58 @@ import AppKit
         try perform(try submenu(ui.toolsMenu(),"Select Object"),"Item 87")
         try require(try submenu(ui.toolsMenu(),"Select Object").item(withTitle:"Item 87")?.state == .on,
                     "Dense state selection did not retain the selected shape")
+        try require(ui.keyboardDeleteTarget == nil,"An indirect menu selection intercepted PowerPoint's Delete key")
         try send(.leftMouseDown,CGPoint(x:3,y:4))
         try send(.leftMouseDragged,CGPoint(x:9,y:8))
         try send(.leftMouseUp,CGPoint(x:9,y:8))
         try require(moves.last?.1 == "0" && moves.last?.0 == 35, "Dense state object did not receive a direct drag")
         ui.resolveStateDrag()
+        let managed = TimelineItem(key:front.key,name:"Tracked",rect:front.rect,movable:true,image:nil,logicalKey:"A")
+        let copy = TimelineItem(key:"81",name:"Later title",rect:front.rect,movable:true,image:nil,logicalKey:"A")
+        let namesake = TimelineItem(key:"91",name:"Tracked",rect:front.rect,movable:true,image:nil)
+        func showRelated(_ later:TimelineItem) {
+            let frames = [TimelineState(index:1,title:"Click 1",image:image,items:[managed]),
+                          TimelineState(index:2,title:"Click 2",image:image,items:[]),
+                          TimelineState(index:3,title:"Click 3",image:image,items:[later])]
+            ui.present(scene:TimelineScene(token:"related",size:size,master:image,states:frames,background:.white,backgroundImage:nil),
+                       state:1,slideFrame:paper,windowFrame:host)
+        }
+        func clickFront() throws {
+            try send(.leftMouseDown,CGPoint(x:65,y:50))
+            try send(.leftMouseUp,CGPoint(x:65,y:50))
+        }
+        let menusBeforeCopies = scopeMenus
+        showRelated(copy); try clickFront()
+        ui.requestKeyboardDelete(state:1,item:managed)
+        try require(scopeMenus == menusBeforeCopies+1 && removed.last?.2 == "hide-state",
+                    "A later managed copy with another native ID and an intervening gap was missed")
+        showRelated(namesake); try clickFront()
+        ui.requestKeyboardDelete(state:1,item:managed)
+        try require(scopeMenus == menusBeforeCopies+1 && removed.last?.1 == managed.key,"An unrelated namesake triggered a scope question")
+        show(6); try clickFront()
+        ui.requestKeyboardDelete(state:6,item:front)
+        try require(scopeMenus == menusBeforeCopies+1 && removed.last?.0 == 6,"Last-click deletion must apply immediately")
+        ui.setBusy(true); ui.setBusy(false)
+        try require(ui.keyboardDeleteTarget == nil,"Busy projection restored obsolete keyboard authority")
+        try clickFront(); ui.setNativeDrawingToolActive(true); ui.setNativeDrawingToolActive(false)
+        try require(ui.keyboardDeleteTarget == nil,"Native drawing restored obsolete keyboard authority")
+        try clickFront(); ui.showNativeEditing(); show(6)
+        try require(ui.keyboardDeleteTarget == nil,"Native editing restored obsolete keyboard authority")
+        try clickFront(); try send(.leftMouseDown,CGPoint(x:310,y:170)); try send(.leftMouseUp,CGPoint(x:310,y:170))
+        try require(ui.keyboardDeleteTarget == nil,"Blank press retained a keyboard target")
+        try clickFront()
+        try press("Use compact scrubber"); try press("Expand filmstrip")
+        try require(ui.keyboardDeleteTarget?.key == front.key,"Resizing the same selection silently released its shortcut")
+        var clearedNative = 0
+        ui.onClearSelection = { _ in clearedNative += 1 }
+        try perform(try submenu(ui.toolsMenu(),"Select Object"),"Lower")
+        try require(ui.keyboardDeleteTarget == nil && clearedNative == 1,"An indirect selection left its previous native object exposed")
+        show(0); try clickFront()
+        try require(ui.keyboardDeleteTarget == nil,"Start intercepted a native Delete")
+        show(6); try clickFront(); ui.hide()
+        try require(ui.keyboardDeleteTarget == nil,"A hidden editor intercepted Delete")
+        if let scopeFailure { throw scopeFailure }
         print(String(format:"Dense state UI: 140 objects, 41 states, 34 cached frame changes in %.1f ms",elapsed*1000))
-        print("PASS ordinary projected body drag, live artwork without sprites, stale refresh and busy cycles, one native click or move, dense-slide routing, menus and defaults.")
+        print("PASS projected dragging and selection, scoped deletion from the keyboard and menus, managed copies, stale or cancelled choices, dense slides and animation defaults.")
     }
 }

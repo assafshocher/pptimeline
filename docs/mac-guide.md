@@ -1,20 +1,24 @@
-# PPTimeline 2.7.1 for PowerPoint on Mac
+# PPTimeline 2.7.2 for PowerPoint on Mac
 
 Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 
 ## Edit at a click
 
-Select **After click 4**, for example. Drag a visible object directly to move it at that click. **Add Animation…** and **Delete Here** also act on objects visible there. A dimmed control means the command is unavailable for the current state or object. **Master** gives you the full PowerPoint editor.
+Select **After click 4**, for example. Drag a visible object directly to move it at that click. Use PowerPoint’s **Animations** tab to add an effect. To remove an object at a click, select it in the state canvas and press **Delete**, or right-click it and choose **Delete Here**. A dimmed control means the command is unavailable for the current state or object. **Master** gives you the full PowerPoint editor.
 
 | What you want | How to do it |
 | --- | --- |
 | Move an object at Click 4 | Grab the body of the object where you see it and drag. Its artwork follows the pointer. Release to save its new position at Click 4. In an overlap, the front visible object takes the drag. |
-| Add an object at Click 4 | Use **⌘V** or a PowerPoint command that inserts the object immediately. For a drawing tool, see the placement instructions below. A plain object gets the configured entrance at Click 4. |
-| Remove an object from Click 4 onward | Choose **Delete Here**, then click the object if you haven’t already selected it in Timeline. This adds the configured exit at Click 4. **PowerPoint’s own Delete key on a native shape selection removes that shape from the whole slide.** |
-| Add an authored animation after Click 4 | Choose **Add Animation…**, pick the object and choose an effect. It becomes the new Click 5. The old Click 5 becomes Click 6 along with its attached effects. Set its speed, path and other options in PowerPoint’s Animation Pane. |
+| Add an object at Click 4 | Paste with **⌘V**, use an Insert command, or choose a shape or text box and draw it on the slide. A plain object gets the configured entrance at Click 4. |
+| Remove an object at Click 4 | Click the object in the state canvas and press **Delete**, or right-click it and choose **Delete Here**. If the box also appears later, choose **Only this state** to restore it at the next click where it was visible, or **This and following states** to keep it absent. The earlier clicks keep the object. |
+| Add an authored animation after Click 4 | Use a native **On Click** effect in PowerPoint’s Animations tab, or choose **gear → Add Animation on Click 5…** and pick an effect. It becomes the new Click 5. The old Click 5 becomes Click 6 along with its attached effects. Set its speed, path and other options in PowerPoint’s Animation Pane. |
 | Edit text, resize, or format a shape across the slide | Choose **Master**. PowerPoint’s native text and formatting tools change the underlying shape. |
 
-Open the **gear** in any palette size to set **Drag**, **Create**, and **Delete** defaults. They start at **Animated Path**, **Appear**, and **Disappear**. **Sudden Teleport** jumps to the destination at the current click. Selecting a different entrance or exit applies that preset to subsequent shortcut edits. These choices apply on this Mac. Saved slides keep their native effects. Shimmer is available as an entrance. At **Start**, a drag sets the original position. On an object’s first entrance, a drag sets where it appears.
+Open the **gear** in any palette size to set **Drag**, **Create**, and **Delete** defaults. They start at **Animated Motion Path**, **Appear**, and **Disappear**. **Sudden Teleport** jumps to the destination at the current click. Selecting a different entrance or exit applies that preset to subsequent shortcut edits. These choices apply on this Mac. Saved slides keep their native effects. Shimmer is available as an entrance. At **Start**, a drag sets the original position. On an object’s first entrance, a drag sets where it appears.
+
+On Mac, the Delete-key shortcut uses **System Settings → Privacy & Security → Accessibility** for PPTimeline. The timeline’s gear menu links to that setting when access is unavailable. You can always use **right-click → Delete Here** on a movable object. To operate the Animations ribbon on a specific shape without keyboard access, use **right-click → Select in PowerPoint**. PowerPoint owns Delete while typing, in Master, or when you explicitly select the source object in PowerPoint.
+
+Move and then delete an object at the same click and the shortcut-created move is folded into the exit. Use two states to show a move before deletion, or use **After Previous** in the Animation Pane. PPTimeline can recover moves it has tracked during editing on the current ordinary slide. It preserves a path that was retimed in PowerPoint or whose editing history is unavailable after reopening the deck.
 
 ## Add something to the slide
 
@@ -22,9 +26,11 @@ The timeline opens in **Master**, PowerPoint’s ordinary slide editor. Use the 
 
 To add something on a click, select **After click 1**, for example. Use PowerPoint’s **Insert** menu or **⌘V** immediately. A new picture, shape, table, or text box gets the configured entrance on click 1 and remains visible on later clicks. To make an object visible from the beginning, add it at **Start**. Pasted objects that already have animations keep their timing.
 
-For a tool that needs a click or drag on the slide, choose **Place**, select the tool in PowerPoint, then draw once. In compact or corner view, find **Place PowerPoint Drawing Tool** in the gear menu. When Timeline recognizes the active ribbon Text Box tool, it enables placement automatically. Choose **Place** again to cancel. Pasting and commands that insert immediately need no placement step.
+For a rectangle, choose **Insert → Shape → Rectangle** in PowerPoint’s menu bar, then drag on the slide. You can also choose **Text Box** or a shape from the ribbon. For common shapes and text boxes, PPTimeline asks PowerPoint which drawing tool is selected and lets that tool take the next slide gesture. On Macs with Accessibility access it can also recognize selections from an accessible shape gallery. PowerPoint handles the next click or drag, then the timeline resumes state editing.
 
-A plain click selects the displayed object for PowerPoint’s ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and click empty space, or select the click again, to resume state dragging. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
+If the preview still intercepts a drawing tool, choose **gear → Draw with PowerPoint’s Insert Tool**, then draw once with the selected tool. This fallback is available in every palette size. Press **Esc** to cancel. For shapes that need several clicks, such as a freeform outline, draw in **Master**.
+
+A plain click selects the displayed object for PowerPoint’s ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and press **Esc** to leave the text box and resume state dragging. You can also click empty space or select the same timeline state again. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
 
 ## What you see at a state
 
@@ -33,6 +39,7 @@ A plain click selects the displayed object for PowerPoint’s ribbon. During tex
 | Whole-object entrance | The object first appears at the state containing its entrance. |
 | Whole-object exit | The object disappears at the state containing its exit. An object that only has an exit is visible at Start. |
 | Motion or supported emphasis | A visible object takes its settled position or size. For example, Grow/Shrink changes its size around its center. |
+| Native effect that only changes color | The preview can show the original fill, line or text color. An otherwise movable object stays draggable at the displayed position. Slide Show plays the original color effect. |
 | Several effects on one click | The state shows their combined result once the effects finish. An object that enters and then exits on the same click is hidden at that state. |
 
 These rules apply when moving through states in either direction. **Master** gives you the complete editable slide. In a numbered state, drag an object directly at its displayed position. A numbered drag preserves the native starting coordinates, including on the click where the object first enters.

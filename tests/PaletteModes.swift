@@ -58,7 +58,10 @@ struct PaletteModes {
         ui.present(scene: scene, state: -1, slideFrame: paper, windowFrame: host)
         let full = bar.frame.height
         try overlay(false, "initial Master")
+        ui.setBusy(true)
+        try check(!(try button("Add state after the last click")).isEnabled, "State creation was enabled during a pending write")
         try press("After click 1")
+        ui.setBusy(false)
         try overlay(true, "filmstrip click 1")
         try press("Master")
         try overlay(false, "filmstrip Master")

@@ -34,6 +34,10 @@ struct InsertionUI {
             guard let b = buttons().first(where:{ $0.toolTip == key }), b.isEnabled,
                   b.sendAction(b.action,to:b.target) else { throw HostError("Cannot press " + key) }
         }
+        func drawFromTools() throws {
+            guard let item=ui.toolsMenu().item(withTitle:"Draw with PowerPoint’s Insert Tool"),item.isEnabled,
+                  let action=item.action,app.sendAction(action,to:item.target,from:item) else { throw HostError("Could not invoke the Tools drawing command") }
+        }
         func grips() -> [NSWindow] { app.windows.filter { $0.title == "PPTimeline move handle" && $0.isVisible } }
         func exposed() -> Bool { bar.isVisible && overlays.allSatisfy { !$0.isVisible } && grips().isEmpty }
         func editStatus() -> String? {
@@ -44,6 +48,11 @@ struct InsertionUI {
             try expect(!buttons().contains { ["Add objects","Back to timeline","Done"].contains($0.title) },"An insertion mode button remains")
             let direct = bar.contentView?.subviews.compactMap { $0 as? NSButton } ?? []
             guard let bounds = bar.contentView?.bounds else { throw HostError("Missing control surface") }
+            try expect(!direct.contains { ["Draw","Add Animation…","Add","Delete Here","Place"].contains($0.title) },"Secondary tools appeared as main actions")
+            for b in direct where b.title == "+ State" {
+                let ideal = b.cell?.cellSize.width ?? b.intrinsicContentSize.width
+                try expect(b.frame.width >= ideal.rounded(.up),"Visible action label is clipped: " + b.title + " (width \(b.frame.width), needs \(ideal))")
+            }
             for (i,first) in direct.enumerated() {
                 try expect(bounds.contains(first.frame),"Clipped " + first.title)
                 for second in direct.dropFirst(i+1) {
@@ -55,12 +64,13 @@ struct InsertionUI {
 
         preview()
         guard let canvas = overlays.first(where:{$0.isVisible}), let view = canvas.contentView else { throw HostError("Missing protected state canvas") }
+        func event(_ type:NSEvent.EventType,_ point:CGPoint) throws {
+            guard let e = NSEvent.mouseEvent(with:type,location:view.convert(point,to:nil),modifierFlags:[],timestamp:0,
+                windowNumber:canvas.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) else { throw HostError("Missing local event") }
+            canvas.sendEvent(e)
+        }
         func gesture(_ start:CGPoint,_ end:CGPoint) throws {
-            for (type,point) in [(NSEvent.EventType.leftMouseDown,start),(.leftMouseDragged,end),(.leftMouseUp,end)] {
-                guard let e = NSEvent.mouseEvent(with:type,location:view.convert(point,to:nil),modifierFlags:[],timestamp:0,
-                    windowNumber:canvas.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) else { throw HostError("Missing local event") }
-                canvas.sendEvent(e)
-            }
+            try event(.leftMouseDown,start); try event(.leftMouseDragged,end); try event(.leftMouseUp,end)
         }
         var moves:[(Int,String,CGPoint)] = []
         ui.onMove = { moves.append(($0,$1.key,$2)) }
@@ -101,6 +111,74 @@ struct InsertionUI {
         ui.setNativeDrawingToolActive(true,confirmed:true)
         ui.nativePlacementMouseDown(at:CGPoint(x:host.midX,y:host.maxY-5),confirmed:true)
         try expect(canvas.isVisible && !canvas.ignoresMouseEvents,"Choosing another ribbon tool left the slide exposed")
+        let startPoint = CGPoint(x:box.rect.midX/2,y:box.rect.midY/2)
+        let endPoint = CGPoint(x:startPoint.x+18,y:startPoint.y+10)
+        try event(.leftMouseDown,startPoint); try event(.leftMouseDragged,endPoint)
+        ui.observeGestureButton(false,at:0); ui.observeGestureButton(false,at:0.4)
+        try expect(ui.hasStateDrag,"Accessibility input was discarded because the hardware button was never down")
+        ui.observeGestureButton(true,at:0.5); ui.observeGestureButton(false,at:1)
+        try expect(ui.hasStateDrag,"A normal queued mouse-up was cancelled too soon")
+        ui.observeGestureButton(false,at:1.3)
+        try event(.leftMouseUp,endPoint)
+        try expect(!ui.hasStateDrag && moves.count == counted,"A missed mouse-up produced a delayed write")
+        try event(.leftMouseDown,startPoint);try event(.leftMouseDragged,endPoint)
+        ui.setBusy(true);try event(.leftMouseUp,endPoint);ui.setBusy(false)
+        try expect(moves.count == counted,"Going busy during a drag committed stale geometry")
+        try event(.leftMouseDown,startPoint);try event(.leftMouseDragged,endPoint)
+        ui.setGeometry(slideFrame:paper.offsetBy(dx:15,dy:20),windowFrame:host)
+        try event(.leftMouseUp,endPoint)
+        try expect(moves.count == counted,"Changing the zoom/paper geometry during a drag committed a wrong destination")
+        preview()
+        ui.setNativeDrawingToolActive(true)
+        ui.nativePlacementMouseDown(at:CGPoint(x:paper.midX,y:paper.midY),confirmed:false)
+        ui.observeGestureButton(true,at:1.5);ui.observeGestureButton(false,at:2);ui.observeGestureButton(false,at:2.4)
+        try expect(canvas.isVisible && !canvas.ignoresMouseEvents,"Missing placement mouse-up left subsequent drags exposed")
+        // A native menu can occupy exactly the point where the state shape is.
+        // Its click belongs to the menu. The protected shield remains until resume.
+        ui.setNativeDrawingToolActive(true)
+        ui.onDrawingSurface = { _ in .picker }
+        ui.nativePlacementMouseDown(at:CGPoint(x:paper.midX,y:paper.midY),confirmed:false)
+        try expect(ui.drawingPickerSuspended && !canvas.ignoresMouseEvents && !bar.isVisible && !ui.hasStateDrag,
+                   "Choosing a menu item consumed Draw, exposed the base, or left the palette above the menu")
+        try gesture(startPoint,endPoint)
+        try expect(moves.count==counted,"The picker shield accepted an unintended state move")
+        ui.setNativeDrawingToolActive(true,confirmed:true)
+        try expect(ui.drawingPickerSuspended,"A late tool notification bypassed the host's validation")
+        ui.resumeDrawingAfterPicker()
+        try expect(bar.isVisible && canvas.ignoresMouseEvents,"The same slide did not regain its one-shot Draw")
+        ui.onDrawingSurface = { _ in .other }
+        ui.nativePlacementMouseDown(at:CGPoint(x:paper.midX,y:paper.midY),confirmed:false)
+        try expect(!ui.awaitingNativePlacement && !canvas.ignoresMouseEvents,"A different document inherited drawing pass-through")
+        ui.onDrawingSurface=nil
+        ui.setNativeDrawingToolActive(true);ui.suspendForDrawingPicker();ui.hide();preview()
+        try expect(!ui.awaitingNativePlacement && !canvas.ignoresMouseEvents,"A closed/hidden session retained Draw")
+        let stamp=PlacementMarkers.Stamp(modified:Date(timeIntervalSince1970:1),inode:41)
+        let fresh=PlacementMarkers.Stamp(modified:Date(timeIntervalSince1970:2),inode:42)
+        let old=PlacementMarkers(shape:stamp,settled:nil)
+        try expect(!old.finished(since:old) && !PlacementMarkers().finished(since:old) &&
+                   PlacementMarkers(shape:fresh).finished(since:old) && PlacementMarkers(settled:fresh).finished(since:old),
+                   "A stale native marker consumed Draw or a new placement failed to settle")
+        let ticket=UUID(),watch=PlacementWatch(window:19,click:2,key:"file/slide",ticket:ticket,initial:old)
+        let live:NativeStepStatus = .editing(NativeSteps(key:"file/slide",lastClick:3,revision:"R",watchedClick:2,reason:"",effects:3))
+        try expect(watch.matches(window:19,key:"file/slide",click:2,ticket:ticket,status:live) &&
+                   !watch.matches(window:22,key:"file/slide",click:2,ticket:ticket,status:live) &&
+                   !watch.matches(window:19,key:"new slide",click:2,ticket:ticket,status:live) &&
+                   !watch.matches(window:19,key:"file/slide",click:1,ticket:ticket,status:live) &&
+                   !watch.matches(window:19,key:"file/slide",click:2,ticket:UUID(),status:live) &&
+                   !watch.matches(window:19,key:"file/slide",click:2,ticket:ticket,status:.showing),
+                   "Draw scope did not isolate window, native slide, click, request, and playback")
+        func windowRow(_ id:Int,_ level:NSWindow.Level,_ name:String)->[String:Any] {
+            [kCGWindowOwnerPID as String:7,kCGWindowNumber as String:id,kCGWindowLayer as String:level.rawValue,
+             kCGWindowBounds as String:CGRect(x:0,y:0,width:800,height:560).dictionaryRepresentation,kCGWindowName as String:name]
+        }
+        let doc=windowRow(19,.normal,"Deck"),secondDoc=windowRow(20,.normal,"Second deck")
+        let gallery=windowRow(21,.popUpMenu,""),sheet=windowRow(23,.modalPanel,"Open")
+        try expect(PowerPointWindow.drawingPicker(in:[gallery,doc],pid:7,attachedTo:19) &&
+                   PowerPointWindow.drawingPicker(in:[doc],pid:7,attachedTo:19,insertMenuSelected:true) &&
+                   !PowerPointWindow.drawingPicker(in:[gallery,secondDoc,doc],pid:7,attachedTo:19) &&
+                   !PowerPointWindow.drawingPicker(in:[sheet,doc],pid:7,attachedTo:19,insertMenuSelected:true) &&
+                   !PowerPointWindow.drawingPicker(in:[gallery],pid:7,attachedTo:19),
+                   "Only an actual picker over the attached editor can suspend Draw")
         let locked = TimelineItem(key:"3",name:"Locked",rect:box.rect,movable:false,image:nil)
         let lockedFrame = TimelineState(index:1,title:"Click 1",image:art,items:[box,locked])
         let lockedScene = TimelineScene(token:"locked",size:scene.size,master:art,states:[lockedFrame],background:.white,backgroundImage:nil)
@@ -117,11 +195,17 @@ struct InsertionUI {
                 if mode == "corner" { try press("Shrink to corner") }
                 try layoutCheck()
                 if mode == "filmstrip" {
-                    try press("Place one shape with a PowerPoint drawing tool")
-                    try press("Place one shape with a PowerPoint drawing tool")
+                    try expect(ui.toolsMenu().item(withTitle:"Delete at This Click…") != nil,"Numbered state lost its Tools menu delete command")
+                    let normalHeight = bar.frame.height
+                    try drawFromTools()
+                    try expect(ui.toolsMenu().item(withTitle:"Draw with PowerPoint’s Insert Tool")?.state == .on &&
+                        bar.contentView?.subviews.compactMap({($0 as? NSTextField)?.stringValue}).contains(where:{$0.contains("Esc cancels")})==true,
+                        "The gear action did not display its armed hint")
+                    try drawFromTools()
+                    try expect(bar.frame.height == normalHeight,"Cancelling Draw left a blank action row")
                 } else {
                     ui.setNativeDrawingToolActive(true)
-                    try expect(buttons().contains{ $0.title == "Place" },"Compact placement was unmarked")
+                    try expect(buttons().contains{ $0.title == "Draw" },"Compact placement was unmarked")
                     try press("Cancel PowerPoint placement")
                 }
                 try expect(!canvas.ignoresMouseEvents,"Could not cancel Place in this palette size")
@@ -153,7 +237,7 @@ struct InsertionUI {
                 ui.setBusy(true)
                 requested = nil
                 try press(mode == "filmstrip" ? "Master" : "Return to ordinary slide editing")
-                try expect(requested == -1 && exposed(),"Busy Master blocked the native slide")
+                try expect(requested == -1 && canvas.isVisible && !canvas.ignoresMouseEvents,"Master exposed the native slide before the controller finished the old click")
                 ui.setBusy(false)
                 ui.presentNative(scene:scene,state:-1,windowFrame:host)
                 ui.showNativeEditing()
@@ -169,7 +253,7 @@ struct InsertionUI {
                    "Passive click outline reused an outdated picture or shape")
         ui.presentNative(scene:added,state:2,windowFrame:host)
         try expect(exposed() && buttons().contains { $0.toolTip == "After click 4" } &&
-                   bar.contentView?.subviews.contains { ($0 as? NSTextField)?.stringValue == "Timeline · 4 clicks" } == true,
+                   bar.contentView?.subviews.contains { ($0 as? NSTextField)?.toolTip == "Timeline · 4 clicks" } == true,
                    "New click missing from native filmstrip or heading")
         requested = nil
         try press("After click 4")

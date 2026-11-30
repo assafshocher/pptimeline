@@ -14,8 +14,10 @@ Private Const C_PATH As Long = 2
 Private Const C_INSERT As Long = 3
 Private Const C_TAG As Long = 4
 Private Const C_EFFECT As Long = 5
+Private Const C_REMOVE_DRAG As Long = 6
 Private Const JUMP_DURATION As Double = 0.01
 Private Const TOL As Double = 0.02
+Private Const MAX_DRAG_RECORDS As Long = 256
 
 Private Type TLEffectInfo
     item As Long
@@ -27,6 +29,7 @@ Private Type TLEffectInfo
     by As Double
     motion As AnimationBehavior
     teleport As Boolean
+    appearanceOnly As Boolean
     factorX As Double
     factorY As Double
 End Type
@@ -89,6 +92,7 @@ Private Type TLChange
     preset As Long
     isExit As Boolean
     newClick As Boolean
+    afterPrevious As Boolean
     stepNo As Long
     attr As String
     oldVal As String
@@ -98,6 +102,21 @@ Private Type TLChange
     newX As Double
     newY As Double
 End Type
+
+' Effect has no persisted ID or tag in PowerPoint's object model. Keep the
+' exact live effect and pre-drag path; an unknown/reopened path stays authored.
+Private Type TLDragRecord
+    fx As Effect
+    anchor As Effect
+    originalPath As String
+    originalDuration As Single
+    lastSignature As String
+End Type
+Private dragPage As Slide
+Private dragDoc As Presentation
+Private dragRecords() As TLDragRecord
+Private dragCount As Long
+Private replaceDragSlot As Long
 
 ' This ticket is kept by the loaded add-in while PowerPoint owns the canvas.
 ' A stored Presentation reference distinguishes a reopened document with the same name.
@@ -284,11 +303,50 @@ Private Function ScaleOffset(ByVal original As Double, ByVal factor As Double) A
     ScaleOffset = original * (1# - factor) / 2#
 End Function
 
-Private Sub LimitObject(ByRef item As TLObject, ByVal frame As Long)
+Private Sub LimitObject(ByRef item As TLObject, ByVal frame As Long, Optional ByVal appearanceOnly As Boolean = False)
     If Not item.limited Or frame < item.approximateFrom Then item.approximateFrom = frame
     item.limited = True
-    item.editable = False
+    If Not appearanceOnly Then item.editable = False
 End Sub
+
+' A pure color behavior needs a preview warning, but it leaves both the
+' shape's position and its visibility intact. Keep geometry edits available.
+Private Function ColorOnlyEffect(ByVal e As Effect) As Boolean
+    Dim behavior As AnimationBehavior, sawColor As Boolean, nativeColorPreset As Boolean
+    On Error GoTo Unknown
+    If e.Exit = msoTrue Or e.EffectInformation.AfterEffect <> ppAfterEffectNothing Then Exit Function
+    Select Case e.EffectType
+        Case msoAnimEffectChangeFillColor, msoAnimEffectChangeFontColor, msoAnimEffectChangeLineColor
+            nativeColorPreset = True
+    End Select
+    For Each behavior In e.Behaviors
+        Select Case behavior.Type
+            Case msoAnimTypeColor
+                sawColor = True
+            Case msoAnimTypeSet
+                ' Office includes fill.type and fill.on setters in Change Fill Color.
+                If Not nativeColorPreset Then Exit Function
+                If Not ColorPresetSetter(behavior) Then Exit Function
+            Case Else
+                Exit Function
+        End Select
+    Next behavior
+    ColorOnlyEffect = sawColor
+Unknown:
+End Function
+
+Private Function ColorPresetSetter(ByVal behavior As AnimationBehavior) As Boolean
+    Dim prop As Long
+    On Error GoTo Unmapped
+    prop = behavior.SetEffect.Property
+    ' The Office shape-style properties start at 1000. The lower IDs include
+    ' visibility and geometry, which a customized preset might also target.
+    ColorPresetSetter = (prop >= 1000)
+    Exit Function
+Unmapped:
+    ' PowerPoint for Mac cannot map the fill.type setter of its own preset.
+    ColorPresetSetter = True
+End Function
 
 Private Function ReadPreviewFx(ByVal e As Effect, ByRef info As TLEffectInfo) As Boolean
     On Error GoTo Partial
@@ -300,6 +358,7 @@ Partial:
     ' unsupported. Never hand a partially read native path to the move planner.
     Set info.motion = Nothing
     info.kind = E_PARTIAL
+    info.appearanceOnly = ColorOnlyEffect(e)
 End Function
 
 Private Function FirstApproximateState(ByVal e As Effect, ByVal frame As Long) As Long
@@ -396,7 +455,7 @@ Private Sub ReadScene(ByRef m As TLModel)
         End If
         m.fx(i).item = index
         m.fx(i).stepNo = currentStep
-        If m.fx(i).kind = E_PARTIAL Then LimitObject m.items(index), FirstApproximateState(e, currentStep)
+        If m.fx(i).kind = E_PARTIAL Then LimitObject m.items(index), FirstApproximateState(e, currentStep), m.fx(i).appearanceOnly
         If m.managed And e.Timing.TriggerType = msoAnimTriggerOnPageClick Then
             ' Managed transitions hide the old frame or reveal the next one.
             ' Replacing a click while keeping the same total can also break
@@ -474,7 +533,7 @@ Private Sub ReadScene(ByRef m As TLModel)
             With m.items(i)
                 If .frame = m.steps + 1 And (m.poses(m.steps, i).scaleX <> 1# Or m.poses(m.steps, i).scaleY <> 1#) Then m.nativeAppend = True
                 If .limited And .frame > 0 And .logicalKey <> "" Then
-                    If Not HasLogicalKey(locked, .logicalKey) Then locked.Add True, "K" & .logicalKey
+                    If Not .editable And Not HasLogicalKey(locked, .logicalKey) Then locked.Add True, "K" & .logicalKey
                     If .frame = m.steps + 1 Then m.nativeAppend = True
                 End If
             End With
@@ -510,6 +569,8 @@ Public Function TLScene() As String
                     Num(m.poses(k, i).y + ScaleOffset(m.items(i).ht, m.poses(k, i).scaleY)), _
                     Num(m.items(i).wid * m.poses(k, i).scaleX), Num(m.items(i).ht * m.poses(k, i).scaleY), CStr(m.items(i).z), _
                     CleanField(m.items(i).obj.Name), IIf(canMove, "1", "0")), vbTab)
+                If m.managed And m.items(i).frame > 0 And Len(m.items(i).logicalKey) > 0 Then _
+                    lines(n) = lines(n) & vbTab & CleanField(m.items(i).logicalKey)
             End If
         Next i
     Next k
@@ -840,7 +901,7 @@ Private Sub InsertEffect(ByVal page As Slide, ByRef change As TLChange)
         trigger = msoAnimTriggerOnPageClick
     Else
         If change.stepNo < 1 Then Refuse "Choose a presenter click for this shortcut."
-        trigger = msoAnimTriggerWithPrevious
+        If change.afterPrevious Then trigger = msoAnimTriggerAfterPrevious Else trigger = msoAnimTriggerWithPrevious
     End If
     Call CreateAtBoundary(seq, change.obj, change.preset, trigger, before, change.created)
     If change.isExit Then change.created.Exit = msoTrue
@@ -869,6 +930,10 @@ Private Sub ApplyChanges(ByRef m As TLModel, ByRef plan() As TLChange, ByVal cou
                     InsertLine m, plan(i)
                 Case C_EFFECT
                     InsertEffect m.page, plan(i)
+                Case C_REMOVE_DRAG
+                    ' Deletion is the final operation, after every fallible
+                    ' path adjustment and creation of the requested exit.
+                    .timingEffect.Delete
                 Case C_TAG
                     If Len(.newVal) > 0 Then .obj.Tags.Add .attr, .newVal Else .obj.Tags.Delete .attr
             End Select
@@ -903,6 +968,142 @@ Rollback:
     Refuse message
 End Sub
 
+Private Function DragSignature(ByVal fx As Effect) As String
+    Dim motion As AnimationBehavior
+    If fx.Behaviors.Count <> 1 Then Exit Function
+    Set motion = fx.Behaviors(1)
+    If motion.Type <> msoAnimTypeMotion Then Exit Function
+    With fx.Timing
+        DragSignature = fx.EffectType & "/" & fx.Exit & "/" & .TriggerType & "/" & Num(.Duration) & "/" & _
+            Num(.TriggerDelayTime) & "/" & Num(.Accelerate) & "/" & Num(.Decelerate) & "/" & motion.MotionEffect.Path
+    End With
+End Function
+
+Private Function DragAnchor(ByRef m As TLModel, ByVal effectNo As Long) As Effect
+    Dim i As Long
+    For i = effectNo To 1 Step -1
+        If m.page.TimeLine.MainSequence(i).Timing.TriggerType = msoAnimTriggerOnPageClick Then
+            Set DragAnchor = m.page.TimeLine.MainSequence(i)
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function TrackedDrag(ByRef m As TLModel, ByVal item As Long, ByVal frame As Long) As Long
+    Dim fx As Effect, anchor As Effect, effectNo As Long, i As Long
+    On Error GoTo Untracked
+    If frame = 0 Or m.managed Or Not m.items(item).editable Then Exit Function
+    If Not (dragPage Is m.page) Or Not (dragDoc Is m.doc) Then Exit Function
+    effectNo = m.poses(frame, item).motionIndex
+    If effectNo = 0 Then Exit Function
+    Set fx = m.page.TimeLine.MainSequence(effectNo)
+    For i = 1 To dragCount
+        With dragRecords(i)
+            If .fx Is fx Then
+                Set anchor = DragAnchor(m, effectNo)
+                If .anchor Is anchor Then
+                    If Len(.lastSignature) > 0 And .lastSignature = DragSignature(fx) Then TrackedDrag = i
+                End If
+                Exit Function
+            End If
+        End With
+    Next i
+Untracked:
+End Function
+
+Private Sub RememberDrag(ByRef m As TLModel, ByVal item As Long, ByVal frame As Long, _
+        ByRef plan() As TLChange, ByVal count As Long, ByVal slot As Long)
+    Dim i As Long, fx As Effect, k As Long, oldPath As String, oldDuration As Single, signature As String
+    On Error GoTo Untracked
+    If frame = 0 Or m.managed Then Exit Sub
+    For i = 1 To count
+        If plan(i).stepNo = frame Then
+            Select Case plan(i).kind
+                Case C_INSERT
+                    Set fx = plan(i).created
+                Case C_PATH
+                    Set fx = m.page.TimeLine.MainSequence(m.poses(frame, item).motionIndex)
+                    oldPath = plan(i).oldVal
+                    oldDuration = fx.Timing.Duration
+                    If Not plan(i).timingEffect Is Nothing Then oldDuration = plan(i).oldDuration
+            End Select
+            If Not fx Is Nothing Then Exit For
+        End If
+    Next i
+    If fx Is Nothing Then Exit Sub
+    signature = DragSignature(fx)
+    If Len(signature) = 0 Then Exit Sub
+    If Not (dragPage Is m.page) Or Not (dragDoc Is m.doc) Then
+        Set dragPage = m.page
+        Set dragDoc = m.doc
+        Erase dragRecords
+        dragCount = 0
+        replaceDragSlot = 0
+    End If
+    If slot = 0 Then
+        For k = 1 To dragCount
+            If dragRecords(k).fx Is Nothing Or dragRecords(k).fx Is fx Then slot = k: Exit For
+        Next k
+        If slot = 0 Then
+            If dragCount < MAX_DRAG_RECORDS Then
+                dragCount = dragCount + 1
+                ReDim Preserve dragRecords(1 To dragCount)
+                slot = dragCount
+            Else
+                ' Native deletion can leave a stale COM reference. Evict the
+                ' oldest slot without writing anything to its underlying slide.
+                replaceDragSlot = (replaceDragSlot Mod MAX_DRAG_RECORDS) + 1
+                slot = replaceDragSlot
+            End If
+        End If
+        dragRecords(slot).originalPath = oldPath
+        dragRecords(slot).originalDuration = oldDuration
+    End If
+    With dragRecords(slot)
+        Set .fx = fx
+        Set .anchor = DragAnchor(m, fx.Index)
+        .lastSignature = signature
+    End With
+Untracked:
+End Sub
+
+' Restore the source of the first later path to the pre-drag endpoint while
+' keeping its destination, trigger and duration. Intervening clicks inherit it.
+Private Sub CancelDragForExit(ByRef m As TLModel, ByVal item As Long, ByVal frame As Long, ByVal slot As Long, _
+        ByRef changes() As TLChange, ByRef count As Long)
+    Dim x As Double, y As Double, k As Long, old As TLEffectInfo, fx As Effect
+    Set fx = dragRecords(slot).fx
+    x = m.poses(frame - 1, item).x
+    y = m.poses(frame - 1, item).y
+    If Len(dragRecords(slot).originalPath) > 0 Then
+        ReadPath dragRecords(slot).originalPath, old
+        x = m.items(item).originX + old.bx * m.wid
+        y = m.items(item).originY + old.by * m.ht
+        count = count + 1
+        With changes(count)
+            .kind = C_PATH
+            Set .motion = m.fx(m.poses(frame, item).motionIndex).motion
+            .oldVal = .motion.MotionEffect.Path
+            .newVal = dragRecords(slot).originalPath
+            Set .timingEffect = fx
+            .oldDuration = fx.Timing.Duration
+            .newDuration = dragRecords(slot).originalDuration
+        End With
+    End If
+    For k = frame + 1 To m.steps
+        If m.poses(k, item).motionIndex <> 0 Then
+            PlanLine m, item, k, m.items(item).originX, m.items(item).originY, x, y, _
+                m.poses(k, item).x, m.poses(k, item).y, changes, count
+            Exit For
+        End If
+    Next k
+    If Len(dragRecords(slot).originalPath) = 0 Then
+        count = count + 1
+        changes(count).kind = C_REMOVE_DRAG
+        Set changes(count).timingEffect = fx
+    End If
+End Sub
+
 Private Sub CheckToken(ByRef m As TLModel, ByVal token As String)
     If token <> m.token Then Refuse "The presentation or slide changed. Refresh Timeline and drag again."
     If m.doc.ReadOnly = msoTrue Then Refuse "The current presentation is read-only."
@@ -911,7 +1112,7 @@ End Sub
 Public Function TLMove(ByVal args As String) As String
     Dim m As TLModel, f() As String, frame As Long, nativeId As Long, i As Long, idx As Long
     Dim x As Double, y As Double, offsetX As Double, offsetY As Double, plan() As TLChange, count As Long
-    Dim stage As String, code As Long, details As String
+    Dim stage As String, code As Long, details As String, dragSlot As Long
     On Error GoTo Failed
     stage = "Reading move parameters"
     f = Split(args, vbTab)
@@ -952,7 +1153,9 @@ Public Function TLMove(ByVal args As String) As String
             PlanNative m, idx, frame, x, y, plan, count, moveStyle
         End If
         stage = "Writing motion paths"
+        dragSlot = TrackedDrag(m, idx, frame)
         ApplyChanges m, plan, count
+        RememberDrag m, idx, frame, plan, count, dragSlot
     End If
     TLMove = "OK"
     Exit Function
@@ -1343,10 +1546,70 @@ Public Function TLSetInsertEntrance(ByVal ticket As String, ByVal preset As Long
 Finished:
 End Function
 
+' Follow visibility through the original effects, including separate physical
+' copies of a legacy logical object. Write only the missing transitions.
+Private Sub PlanScopedExit(ByRef m As TLModel, ByVal selected As Long, ByVal frame As Long, _
+        ByVal preset As Long, ByVal onlyHere As Boolean, ByRef changes() As TLChange, ByRef count As Long)
+    Dim target() As Boolean, shown() As Boolean, lastEntrance() As Long, logical As String
+    Dim k As Long, i As Long, n As Long, finalStep As Long, want As Boolean
+    ReDim target(0 To m.nShapes)
+    ReDim shown(0 To m.nShapes)
+    ReDim lastEntrance(0 To m.nShapes)
+    If m.items(selected).frame > 0 And Len(m.items(selected).logicalKey) > 0 Then
+        If Not m.managed Then Refuse "The stored state copies no longer match the native timeline. Edit their visibility in Master."
+        logical = m.items(selected).logicalKey
+    End If
+    For i = 1 To m.nShapes
+        target(i) = (i = selected) Or (Len(logical) > 0 And m.items(i).frame > 0 And m.items(i).logicalKey = logical)
+        If target(i) Then shown(i) = m.poses(frame - 1, i).shown
+    Next i
+    finalStep = m.steps
+    If onlyHere And frame < m.steps Then finalStep = frame + 1
+    n = 1
+    For k = frame To finalStep
+        Do While n <= m.nEffects
+            If m.fx(n).stepNo > k Then Exit Do
+            i = m.fx(n).item
+            If m.fx(n).stepNo = k And target(i) Then
+                Select Case m.fx(n).kind
+                    Case E_SHOW
+                        shown(i) = m.items(i).physicalVisible
+                        lastEntrance(i) = k
+                    Case E_HIDE
+                        shown(i) = False
+                    Case E_PARTIAL
+                        If Not m.fx(n).appearanceOnly Then Refuse "PowerPoint controls this object's visibility at a later effect. Edit that effect in Master."
+                End Select
+            End If
+            n = n + 1
+        Loop
+        For i = 1 To m.nShapes
+            If target(i) Then
+                want = onlyHere And k > frame And m.poses(k, i).shown
+                If shown(i) <> want Then
+                    count = count + 1
+                    With changes(count)
+                        .kind = C_EFFECT
+                        Set .obj = m.items(i).obj
+                        .stepNo = k
+                        .isExit = Not want
+                        .preset = msoAnimEffectAppear
+                        If k = frame Then .preset = preset
+                        ' A later explicit entrance is allowed to finish. Its
+                        ' compensating Disappear still belongs to this click.
+                        .afterPrevious = .isExit And lastEntrance(i) = k
+                    End With
+                    shown(i) = want
+                End If
+            End If
+        Next i
+    Next k
+End Sub
+
 Public Function TLAuthor(ByVal args As String) As String
-    Dim f() As String, m As TLModel, changes(1 To 1) As TLChange
+    Dim f() As String, m As TLModel, changes() As TLChange, count As Long, dragSlot As Long
     Dim frame As Long, id As Long, i As Long, idx As Long, preset As Long, action As String
-    Dim code As Long, reason As String
+    Dim code As Long, reason As String, scoped As Boolean, hide As Boolean
     On Error GoTo Failed
     f = Split(args, vbTab)
     If UBound(f) <> 4 Then Refuse "Invalid animation request."
@@ -1355,6 +1618,8 @@ Public Function TLAuthor(ByVal args As String) As String
     frame = IndexValue(f(1))
     id = IndexValue(f(2))
     action = f(3)
+    scoped = (action = "hide-state" Or action = "hide-following")
+    hide = scoped Or action = "hide"
     preset = IndexValue(f(4))
     If frame > m.steps Then Refuse "The selected click has changed."
     For i = 1 To m.nShapes
@@ -1363,7 +1628,7 @@ Public Function TLAuthor(ByVal args As String) As String
     If idx = 0 Then Refuse "The selected object no longer exists."
     If m.items(idx).marker Or Not m.poses(frame, idx).shown Then Refuse "Select a visible object at this click."
     Select Case action
-        Case "hide", "exit", "entrance"
+        Case "hide", "hide-state", "hide-following", "exit", "entrance"
             ValidateVisibilityPreset preset, (action <> "entrance")
         Case "effect"
             If preset < msoAnimEffectChangeFillColor Or preset > msoAnimEffectPathRight Then Refuse "Choose a native emphasis or motion effect."
@@ -1371,16 +1636,31 @@ Public Function TLAuthor(ByVal args As String) As String
         Case Else
             Refuse "Unknown timeline edit."
     End Select
-    If action = "hide" And frame = 0 Then Refuse "Choose a numbered click for an exit. Use Master to remove an object from the slide."
-    With changes(1)
-        .kind = C_EFFECT
-        Set .obj = m.items(idx).obj
-        .preset = preset
-        .stepNo = frame
-        .isExit = (action = "exit" Or action = "hide")
-        .newClick = (action <> "hide")
-    End With
-    ApplyChanges m, changes, 1
+    If hide And frame = 0 Then Refuse "Choose a numbered click for an exit. Use Master to remove an object from the slide."
+    If scoped Then
+        ReDim changes(1 To m.nEffects + 2 * m.nShapes + 4)
+        PlanScopedExit m, idx, frame, preset, (action = "hide-state"), changes, count
+    Else
+        ReDim changes(1 To 4)
+        With changes(1)
+            .kind = C_EFFECT
+            Set .obj = m.items(idx).obj
+            .preset = preset
+            .stepNo = frame
+            .isExit = (action = "exit" Or hide)
+            .newClick = Not hide
+        End With
+        count = 1
+    End If
+    If hide Then
+        dragSlot = TrackedDrag(m, idx, frame)
+        If dragSlot > 0 Then CancelDragForExit m, idx, frame, dragSlot, changes, count
+    End If
+    ApplyChanges m, changes, count
+    If dragSlot > 0 Then
+        Set dragRecords(dragSlot).fx = Nothing
+        Set dragRecords(dragSlot).anchor = Nothing
+    End If
     TLAuthor = "OK"
     Exit Function
 Failed:

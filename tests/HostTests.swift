@@ -3,6 +3,7 @@ import Foundation
 
 @main struct HostTests {
     static func main() throws {
+        checkScopedDeleteKeys()
         checkPreviewUpdate()
         try checkNativeTimeline()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("slideflow-bridge-test-" + UUID().uuidString)
@@ -16,7 +17,7 @@ import Foundation
                       "NOTICE\t1\tThe caption uses its original formatting.",
                       "SHAPE\t0\t12\t5\t8\t48\t50\t1\tPacket α\t1",
                       "SHAPE\t1\t12\t300\t12\t48\t50\t1\tPacket α\t1",
-                      "SHAPE\t1\t20\t100\t200\t20\t30\t0\tCaption\t0",
+                      "SHAPE\t1\t20\t100\t200\t20\t30\t0\tCaption\t0\tCaption-legacy",
                       "NOTICE\t19\tUnknown state",
                       "NOTICE\t1\tSee Slide Show for playback."].joined(separator:"\r\n")
         try record.write(to:path.appendingPathComponent("scene.tsv"), atomically:true, encoding:.utf8)
@@ -24,6 +25,7 @@ import Foundation
         precondition(scene.token == "A7" && scene.states.count == 2 && scene.states[1].items[0].key == "20")
         precondition(scene.states[0].items[0].name == "Packet α" && scene.states[0].items[0].movable)
         precondition(scene.states[1].items[1].rect.minX == 300 && !scene.states[1].items[0].movable)
+        precondition(scene.states[0].items[0].logicalKey == nil && scene.states[1].items[0].logicalKey == "Caption-legacy")
         precondition(scene.states[0].notice == nil && scene.states[1].notice ==
             "The caption uses its original formatting. See Slide Show for playback.")
         precondition(scene.nativeOutline(lastClick:2).states.allSatisfy { $0.notice == nil })
@@ -32,6 +34,7 @@ import Foundation
         try geo.write(to:path.appendingPathComponent("geometry.tsv"), atomically:true, encoding:.utf8)
         let g = try HostGeometry.read(at:path)
         try checkAuthoringBridge(scene,folder:path,key:g.key)
+        try checkReleasedWatch(scene,folder:path,geometry:g)
         let frames = g.frames(slideSize:scene.size)
         precondition(frames.backdrop == nil)
         precondition(frames.window.contains(frames.paper))
@@ -41,6 +44,75 @@ import Foundation
         try FileManager.default.removeItem(at:path.appendingPathComponent("state-1.png"))
         do { _ = try SceneFormat.read(at:path); preconditionFailure("Missing native preview should fail") } catch {}
         print("PASS UTF-8 scene, layer/hit order, snapshot requirement, screen coordinates and opaque fallback.")
+    }
+
+    static func checkScopedDeleteKeys() {
+        for code:Int64 in [51,117] {
+            var filter = DeleteKeyFilter()
+            let flags:CGEventFlags = code == 117 ? [.maskSecondaryFn] : []
+            precondition(filter.route(.keyDown,code:code,flags:flags,valid:{true}) == .suppress)
+            precondition(filter.route(.keyDown,code:code,flags:flags,repeating:true,valid:{false}) == .suppress)
+            precondition(filter.route(.keyUp,code:code,flags:flags,valid:{false}) == .choose)
+            precondition(filter.route(.keyDown,code:code,flags:flags,valid:{false}) == .suppress)
+            precondition(filter.route(.keyUp,code:code,flags:flags,valid:{false}) == .suppress)
+        }
+        for modifier:CGEventFlags in [.maskShift,.maskCommand,.maskAlternate,.maskControl] {
+            var filter = DeleteKeyFilter()
+            precondition(filter.route(.keyDown,code:51,flags:modifier,valid:{true}) == .cancel)
+            precondition(filter.route(.keyDown,code:51,valid:{true}) == .pass)
+        }
+        for event in [CGEventType.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown] {
+            var filter = DeleteKeyFilter()
+            precondition(filter.route(event,code:9,valid:{true}) == .cancel)
+            precondition(filter.route(.keyDown,code:51,valid:{true}) == .pass)
+        }
+        var caret = DeleteKeyFilter()
+        precondition(caret.route(.keyDown,code:51,valid:{false}) == .cancel)
+        var changed = DeleteKeyFilter()
+        precondition(changed.route(.keyDown,code:51,valid:{true}) == .suppress)
+        changed.armed = false
+        precondition(changed.route(.keyUp,code:51,valid:{false}) == .suppress)
+        print("PASS selected-object Delete scope, native typing and paste pass-through, held-key suppression and stale context")
+    }
+
+    static func checkReleasedWatch(_ scene:TimelineScene,folder:URL,geometry:HostGeometry) throws {
+        let status = folder.appendingPathComponent("live-steps.tsv")
+        let marker = folder.appendingPathComponent("insert-navigated")
+        func publish(_ state:Int, key:String) throws {
+            try "STEPS\t\(key)\t1\tABC\t\(state)\t\t2".write(to:status,atomically:true,encoding:.utf8)
+        }
+        var calls:[String] = [], attempts = 0, recover = true, key = geometry.key
+        let bridge = PowerPointBridge(folder:folder) { name,_,_ in
+            calls.append(name)
+            if name == "TLBeginInsert" {
+                attempts += 1
+                try publish(attempts == 2 && recover ? 1 : -1,key:key)
+            }
+            return 1
+        }
+        try "1".write(to:marker,atomically:true,encoding:.utf8)
+        let frame = try bridge.armedFrame(scene:scene,state:1,entrance:1,geometry:geometry)
+        precondition(frame.state == 1 && frame.steps.key == key && !bridge.watchEnded(on:key))
+        precondition(calls == ["TLBeginInsert","TLLiveSteps","TLStatus","TLBeginInsert"])
+        calls.removeAll()
+        _ = try bridge.finishInsertion()
+        precondition(calls == ["TLFinishInsert"]) // A stale navigation marker cannot bypass finish.
+        attempts = 0
+        recover = false
+        do {
+            _ = try bridge.armedFrame(scene:scene,state:1,entrance:1,geometry:geometry)
+            preconditionFailure("An unconfirmed watch exposed a numbered edit surface")
+        } catch is HostError {}
+        precondition(attempts == 2 && bridge.watchEnded(on:key))
+        key = "Other.pptx\t42"
+        attempts = 0
+        calls.removeAll()
+        do {
+            _ = try bridge.armedFrame(scene:scene,state:1,entrance:1,geometry:geometry)
+            preconditionFailure("The editor re-armed a click on another document")
+        } catch is HostError {}
+        precondition(attempts == 1 && calls == ["TLBeginInsert","TLLiveSteps"])
+        print("PASS verified native attachment, bounded same-slide recovery, wrong-slide protection and stale marker settlement.")
     }
 
     static func checkAuthoringBridge(_ scene:TimelineScene,folder:URL,key:String) throws {
@@ -147,6 +219,14 @@ import Foundation
         precondition(!caret.claim(armed:true,keyAge:0.8,eventCount:41))
         precondition(!caret.claim(armed:false,keyAge:0.1,eventCount:45))
         precondition(caret.claim(armed:true,keyAge:0.2,eventCount:45))
+        precondition(caret.claim(armed:true,keyAge:8,eventCount:45,clickAge:0.4,clickCount:45))
+        precondition(!caret.claim(armed:true,keyAge:8,eventCount:45,clickAge:0.9,clickCount:45))
+        caret.retry()
+        precondition(caret.claim(armed:true,keyAge:8,eventCount:45,clickAge:1,clickCount:45))
+        // A slow native dialog can outlast the recent-key window, leaving an
+        // unreported caret exit which still needs one check after it closes.
+        precondition(caret.claim(armed:true,keyAge:20,eventCount:46,clickAge:12,clickCount:46,editingText:true))
+        precondition(!caret.claim(armed:true,keyAge:22,eventCount:46,clickAge:14,clickCount:46,editingText:true))
         print("PASS ordinary selection, temporary native editing, coalesced settle and same-state retry.")
     }
 
@@ -155,6 +235,14 @@ import Foundation
         NSApplication.shared.setActivationPolicy(.prohibited)
         let ui = TimelineUI()
         let panels = Mirror(reflecting:ui).children.compactMap { $0.value as? NSPanel }
+        precondition(panels.count == 3)
+        for panel in panels {
+            precondition(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
+            if #available(macOS 13.0, *) {
+                precondition(panel.collectionBehavior.contains(.canJoinAllApplications))
+                precondition(panel.collectionBehavior.intersection([.primary,.auxiliary]).isEmpty)
+            }
+        }
         guard let bar = panels.first(where:{ $0.title == "PPTimeline" }),
               let text = scene.states[1].notice else { throw HostError("Missing preview notice fixture") }
         bar.alphaValue = 0

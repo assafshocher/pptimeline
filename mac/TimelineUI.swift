@@ -128,6 +128,10 @@ private final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isExcludedFromWindowsMenu = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        if #available(macOS 13.0, *) {
+            // Keep this companion panel in PowerPoint's Stage Manager set.
+            collectionBehavior.insert(.canJoinAllApplications)
+        }
         ignoresMouseEvents = canvas
         isOpaque = canvas
         backgroundColor = canvas ? .white : .clear
@@ -158,6 +162,8 @@ private final class PaletteButton: NSButton {
         self.run = run
         title = text
         font = .systemFont(ofSize: 12, weight: .medium)
+        cell?.wraps = false
+        cell?.usesSingleLineMode = true
         bezelStyle = .rounded
         if let symbol = symbol, let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
             image = icon
@@ -165,7 +171,8 @@ private final class PaletteButton: NSButton {
             isBordered = false
         }
         toolTip = help
-        setAccessibilityLabel(help)
+        setAccessibilityHelp(help)
+        if symbol != nil { setAccessibilityLabel(help) }
         target = self
         action = #selector(performAction)
     }
@@ -257,7 +264,7 @@ private final class StateCanvas: FlippedView {
     var onSelection: (() -> Void)?
     var onCanvasDown: ((TimelineItem?,NSEvent) -> Void)?
     var onCanvasUp: (() -> Void)?
-    var onContext: ((TimelineItem,NSEvent,NSView) -> Void)?
+    var onContext: ((TimelineItem?,NSEvent,NSView) -> Void)?
     private var canComposite = false
     private var canRestoreSource = false
     private var mouseOrigin: CGPoint?
@@ -383,8 +390,8 @@ private final class StateCanvas: FlippedView {
         onCanvasUp?()
     }
     override func rightMouseDown(with event:NSEvent) {
-        guard !busy, !awaitingMove, let item = target(at:convert(event.locationInWindow,from:nil)) else { onCanvasUp?(); return }
-        select(item)
+        let item = busy || awaitingMove ? nil : target(at:convert(event.locationInWindow,from:nil))
+        if let item { select(item) }
         onContext?(item,event,self)
     }
     private func prepareSource(for item:TimelineItem) {
@@ -435,11 +442,18 @@ private final class StateCanvas: FlippedView {
     }
 }
 
+enum DrawingInputSurface { case editor, picker, other }
+
 final class TimelineUI: NSObject {
+    var onDrawingSurface: ((CGPoint) -> DrawingInputSurface)?
+    var onDrawingArmChanged: ((Bool) -> Void)?
     var onMove: ((Int, TimelineItem, CGPoint) -> Void)?
     var onObjectClick: ((Int, TimelineItem) -> Void)?
     var onClearSelection: ((Int) -> Void)?
-    var onHide: ((Int,TimelineItem) -> Void)?
+    var onHide: ((Int,TimelineItem,String) -> Void)?
+    var onKeyboardDeleteInvalidated: (() -> Void)?
+    var onNativeObjectSelection: ((Int,TimelineItem) -> Void)?
+    var onOpenDeleteSettings: (() -> Void)?
     var onAddAnimation: ((Int,TimelineItem,String,Int) -> Void)?
     var onDefaultsChanged: ((AnimationDefaults) -> Void)?
     var onState: ((Int) -> Void)?
@@ -448,12 +462,14 @@ final class TimelineUI: NSObject {
 
     private enum Pick { case animate, hide }
     private var pick: Pick?
+    private var directDeleteKey: String?
+    private var movedDeleteKey: String?
+    private var deleteScope: NSMenu?
+    #if TIMELINE_TESTS
+    var presentDeleteScopeForTesting: ((NSMenu) -> Void)?
+    #endif
     private var outsideMonitor: Any?
-    private var guidance: NSTextField?
     private var toolsButton: NSButton?
-    private var placeButton: NSButton?
-    private var animateButton: NSButton?
-    private var hideButton: NSButton?
     private enum SizeMode { case filmstrip, compact, badge }
     private var mode = SizeMode.filmstrip
     private var scene: TimelineScene?
@@ -464,11 +480,32 @@ final class TimelineUI: NSObject {
     private var message: String?
     private var editingNatively = false
     private var nativeDrawingToolActive = false
+    private var explicitDrawing = false
+    private(set) var drawingPickerSuspended = false
+    var canSuspendForDrawingPicker: Bool { explicitDrawing && nativeDrawingToolActive && !placingOnNativeSlide }
+    func suspendForDrawingPicker() {
+        guard canSuspendForDrawingPicker else { return }
+        // The menu owns its input. Keep a shield over the slide until the host
+        // has identified the original document window and numbered state again.
+        drawingPickerSuspended = true
+        canvasWindow.ignoresMouseEvents = false
+        bar.orderOut(nil)
+    }
+    func resumeDrawingAfterPicker() {
+        guard drawingPickerSuspended && canSuspendForDrawingPicker else { return }
+        drawingPickerSuspended = false
+        if isShowing { updateWindows() }
+    }
     private var placingOnNativeSlide = false
     private var placementMonitor: Any?
+    private var releaseTimer: Timer?
+    private var releasedAt: TimeInterval?
+    private var observedButtonDown = false
     private var placementActivationObserver: NSObjectProtocol?
     var hasStateDrag: Bool { canvas.hasPointerGesture }
+    var awaitingNativePlacement: Bool { nativeDrawingToolActive || placingOnNativeSlide }
     func resolveStateDrag() {
+        if !placingOnNativeSlide { stopWatchingRelease() }
         canvas.resetMovePreview()
         updateActions()
     }
@@ -507,15 +544,26 @@ final class TimelineUI: NSObject {
             self.updateActions()
         }
         canvas.onCanvasDown = { [weak self] item,event in self?.pickItem(item,event:event) }
-        canvas.onCanvasUp = { [weak self] in self?.endPick() }
+        canvas.onCanvasUp = { [weak self] in self?.stopWatchingRelease(); self?.endPick() }
         canvas.onContext = { [weak self] item,event,view in
             guard let self else { return }
+            if item?.key != self.directDeleteKey {
+                self.invalidateKeyboardDeleteSelection()
+                self.onClearSelection?(self.state)
+            }
             self.endPick()
+            guard let item else { return }
             NSMenu.popUpContextMenu(self.actionsMenu(for:item),with:event,for:view)
         }
-        canvas.onObjectClick = { [weak self] i,item in self?.onObjectClick?(i,item) }
+        canvas.onObjectClick = { [weak self] i,item in
+            guard let self else { return }
+            self.directDeleteKey = i > 0 && item.movable ? item.key : nil
+            self.onObjectClick?(i,item)
+        }
         canvas.onMove = { [weak self] i, item, p in
-            if let onMove = self?.onMove { onMove(i,item,p) } else { self?.resolveStateDrag() }
+            guard let self else { return }
+            self.movedDeleteKey = i > 0 && item.movable ? item.key : nil
+            if let onMove = self.onMove { onMove(i,item,p) } else { self.resolveStateDrag() }
         }
     }
 
@@ -544,12 +592,14 @@ final class TimelineUI: NSObject {
             oldScene?.states.count == newScene.states.count && oldScene?.master === newScene.master &&
             oldScene?.states.first?.image === newScene.states.first?.image &&
             oldScene?.awaitsInitialScan == newScene.awaitsInitialScan &&
-            ((state >= 0 && !editingNatively) == (s >= 0 && !native))
+            ((state >= 0 && !editingNatively) == (s >= 0 && !native)) && (state > 0) == (s > 0)
         let stateChanged = s != state
         let retainFilmPosition = native && isShowing && state == s && oldScene?.awaitsInitialScan == false
-        scene = newScene; state = s; isShowing = true; message = nil
         let sameSlide = oldScene?.token.components(separatedBy:"-").first == newScene.token.components(separatedBy:"-").first
+        if !same || native { revokeDeleteSelection(keepPendingMove:sameSlide && !stateChanged && !native) }
+        scene = newScene; state = s; isShowing = true; message = nil
         if !sameSlide || stateChanged || native { setNativeDrawingToolActive(false); resolveStateDrag() }
+        else if lastSlide != slideFrame, canvas.hasPointerGesture { resolveStateDrag() }
         if pick != nil && (!sameSlide || stateChanged || native) { endPick() }
         editingNatively = native
         if !sameFrame, let frame = newScene.states.first(where: { $0.index == s }) {
@@ -579,6 +629,7 @@ final class TimelineUI: NSObject {
     func setGeometry(slideFrame: NSRect, windowFrame: NSRect) {
         guard lastWindow != windowFrame || lastSlide != slideFrame else { return }
         let oldWidth = lastWindow.width
+        if lastSlide != slideFrame, canvas.hasPointerGesture { resolveStateDrag() }
         lastWindow = windowFrame; lastSlide = slideFrame
         guard isShowing else { return }
         if oldWidth != windowFrame.width { layoutBar() }
@@ -587,18 +638,25 @@ final class TimelineUI: NSObject {
 
     func hide() {
         isShowing = false
+        invalidateKeyboardDeleteSelection()
         endPick()
         hidePreview(); bar.orderOut(nil)
     }
 
     func setBusy(_ busy: Bool) {
         self.busy = busy; canvas.busy = busy
-        if busy { endPick(); setNativeDrawingToolActive(false) }
+        if busy {
+            revokeDeleteSelection(keepPendingMove:canvas.awaitingMove)
+            endPick(); setNativeDrawingToolActive(false)
+            if canvas.hasPointerGesture { resolveStateDrag() }
+        }
         refreshBusy()
         if !busy { canvas.needsDisplay = true }
     }
 
     func showMessage(_ text: String, windowFrame: NSRect) {
+        invalidateKeyboardDeleteSelection()
+        endPick()
         clearNotice()
         scene = nil; state = -1
         editingNatively = false
@@ -608,6 +666,7 @@ final class TimelineUI: NSObject {
 
     func showNativeEditing() {
         guard isShowing, state >= 0, !editingNatively else { return }
+        invalidateKeyboardDeleteSelection()
         endPick()
         editingNatively = true
         layoutBar(retainFilmPosition:true)
@@ -637,9 +696,9 @@ final class TimelineUI: NSObject {
         noticeTimer?.invalidate(); noticeTimer = nil; timelineNotice = nil
     }
 
-    private func choose(_ target: Int, whileScrubbing: Bool = false) {
-        guard target == -1 || !busy || whileScrubbing, let sc = scene, target == -1 || sc.states.contains(where: { $0.index == target }) else { return }
-        if target == -1 { showNativeEditing() }
+    private func choose(_ target: Int) {
+        guard let sc = scene, target == -1 || sc.states.contains(where: { $0.index == target }) else { return }
+        invalidateKeyboardDeleteSelection()
         // The host commits the old state's pending additions and arms the new state
         // before presenting it. Keep its last confirmed selection during that transition.
         onState?(target)
@@ -655,7 +714,7 @@ final class TimelineUI: NSObject {
     }
 
     private func titleForState() -> String {
-        if nativeDrawingToolActive { return "Place" }
+        if nativeDrawingToolActive { return "Draw" }
         let last = scene?.states.last?.index ?? 0
         if last == 0 { return state < 0 ? "Master" : "Start" }
         return state < 0 ? "M / \(last)" : "\(state) / \(last)"
@@ -666,7 +725,6 @@ final class TimelineUI: NSObject {
         addStateButton?.isEnabled = !busy && onAppend != nil
         slider?.isEnabled = (scene?.states.last?.index ?? 0) > 0
         stateLabel?.title = titleForState()
-        for tile in tiles { tile.isEnabled = tile.frameIndex == -1 || !busy }
         updateActions()
     }
 
@@ -689,32 +747,98 @@ final class TimelineUI: NSObject {
         state >= 0 && !busy && !editingNatively && canvas.shown?.items.contains(where:{ $0.movable }) == true
     }
 
-    private func updateActions() {
-        placeButton?.isEnabled = state >= 0 && !busy && !editingNatively && !canvas.awaitingMove
-        animateButton?.isEnabled = canTarget && onAddAnimation != nil
-        hideButton?.isEnabled = canTarget && state > 0 && onHide != nil
-        placeButton?.state = nativeDrawingToolActive ? .on : .off
-        animateButton?.state = pick == .animate ? .on : .off
-        hideButton?.state = pick == .hide ? .on : .off
-        let hint:String
-        switch pick {
-        case .animate: hint = "Click the object to animate on the next click."
-        case .hide: hint = "Click the object to remove at this click."
-        case nil:
-            if nativeDrawingToolActive {
-                hint = "Choose a PowerPoint drawing tool, then draw once. Click Place to cancel."
-            } else if let item = canvas.selectedItem {
-                hint = item.movable ? item.name + " selected · Drag to move at this click." :
-                    item.name + " is view-only here. Choose Master to edit it."
-            } else if canTarget || busy {
-                hint = "Drag an object to move it at this click."
-            } else if canvas.shown?.items.isEmpty == false {
-                hint = "These objects are view-only here. Use Master to edit them."
-            } else { hint = "Insert or paste an object to start at this state." }
+    private var canDeleteSelection: Bool {
+        isShowing && state > 0 && canTarget && canvasWindow.isVisible && !awaitingNativePlacement &&
+            !canvas.hasPointerGesture && !canvas.awaitingMove && pick == nil && onHide != nil
+    }
+
+    // A selected row or a retained outline alone must never redirect PowerPoint's keyboard.
+    var keyboardDeleteTarget: TimelineItem? {
+        guard canDeleteSelection, deleteScope == nil, let item = canvas.selectedItem,
+              item.key == directDeleteKey, item.movable else { return nil }
+        return item
+    }
+
+    func invalidateKeyboardDeleteSelection() { revokeDeleteSelection(keepPendingMove:false) }
+
+    private func revokeDeleteSelection(keepPendingMove:Bool) {
+        if !keepPendingMove { movedDeleteKey = nil }
+        let oldMenu = deleteScope
+        deleteScope = nil
+        oldMenu?.cancelTrackingWithoutAnimation()
+        let wasAuthorized = directDeleteKey != nil
+        directDeleteKey = nil
+        if wasAuthorized { onKeyboardDeleteInvalidated?() }
+    }
+
+    func confirmMovedDeleteTarget(state:Int,key:String) {
+        defer { movedDeleteKey = nil }
+        guard self.state == state, canDeleteSelection, key == movedDeleteKey,
+              let item = canvas.selectedItem, item.movable, key == item.key else { return }
+        directDeleteKey = key
+    }
+
+    func requestKeyboardDelete(state:Int,item:TimelineItem) {
+        guard self.state == state, let target=keyboardDeleteTarget, target.key == item.key else { return }
+        requestDelete(target)
+    }
+
+    private func requestDelete(_ item:TimelineItem) {
+        guard canDeleteSelection, deleteScope == nil, canvas.selected == item.key,
+              item.movable, let scene else { return }
+        let click = state
+        let visibleLater = scene.states.contains { frame in
+            frame.index > click && frame.items.contains { later in
+                later.key == item.key || (item.logicalKey != nil && later.logicalKey == item.logicalKey)
+            }
         }
-        guidance?.stringValue = hint
-        guidance?.toolTip = hint + " Use Timeline’s Delete Here for an exit. Native text and formatting edit the base slide."
-        guidance?.setAccessibilityLabel(guidance?.toolTip)
+        guard visibleLater else { onHide?(click,item,"hide-state"); return }
+
+        let menu = NSMenu(title:"Delete scope")
+        menu.autoenablesItems = false
+        menu.command("Remove " + item.name + " at click " + String(click) + "?",enabled:false) {}
+        let chooseScope: (String) -> Void = { [weak self, weak menu] kind in
+            guard let self, let menu, self.deleteScope === menu, self.canDeleteSelection,
+                  self.canvas.selected == item.key, self.targetStillExists(item,at:click,token:scene.token) else { return }
+            self.deleteScope = nil
+            self.onHide?(click,item,kind)
+        }
+        let preferred = menu.command("Only this state") { chooseScope("hide-state") }
+        preferred.keyEquivalent = "\r"
+        preferred.keyEquivalentModifierMask = []
+        menu.command("This and following states") { chooseScope("hide-following") }
+        menu.addItem(.separator())
+        menu.command("Cancel") {}
+        deleteScope = menu
+        defer { if deleteScope === menu { deleteScope = nil } }
+        #if TIMELINE_TESTS
+        if let presentDeleteScopeForTesting { presentDeleteScopeForTesting(menu); return }
+        #endif
+        let x = item.rect.midX * canvas.bounds.width / scene.size.width
+        let y = item.rect.maxY * canvas.bounds.height / scene.size.height + 5
+        menu.popUp(positioning:nil,at:NSPoint(x:max(0,min(x,canvas.bounds.width)),
+                                             y:max(0,min(y,canvas.bounds.height))),in:canvas)
+    }
+
+    private var gestureHint: String? {
+        guard mode == .filmstrip, state >= 0, !editingNatively else { return nil }
+        switch pick {
+        case .animate: return "Click the object to animate on the next click."
+        case .hide: return "Click the object to remove at this click."
+        case nil:
+            if nativeDrawingToolActive { return "Choose Insert → Shapes or Text Box. Esc cancels." }
+            if let item = canvas.selectedItem, !item.movable {
+                return item.name + " is view-only here. Choose Master to edit it."
+            }
+            return nil
+        }
+    }
+
+    private func updateActions() {
+        guard isShowing, mode == .filmstrip, state >= 0, !editingNatively, message == nil else { return }
+        let oldSize = surface.frame.size
+        updateNotice()
+        if surface.frame.size != oldSize { updateWindows() }
     }
 
     private func endPick() {
@@ -724,6 +848,35 @@ final class TimelineUI: NSObject {
         updateActions()
     }
 
+    private func stopWatchingRelease() {
+        releaseTimer?.invalidate(); releaseTimer = nil; releasedAt = nil; observedButtonDown = false
+    }
+
+    private func watchRelease() {
+        stopWatchingRelease()
+        observedButtonDown = NSEvent.pressedMouseButtons & 1 != 0
+        let timer = Timer(timeInterval:0.12,repeats:true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.observeGestureButton(NSEvent.pressedMouseButtons & 1 != 0,at:ProcessInfo.processInfo.systemUptime)
+        }
+        releaseTimer = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+
+    // Mouse-up can be delivered to a different window. Allow a normal queued
+    // mouse-up to finish first, then discard a stranded gesture without writing it.
+    func observeGestureButton(_ down:Bool, at time:TimeInterval) {
+        guard placingOnNativeSlide || canvas.hasPointerGesture else { stopWatchingRelease(); return }
+        if down { observedButtonDown = true; releasedAt = nil; return }
+        // Local accessibility input can deliver a complete gesture without
+        // changing hardware state. A press must have been sampled before its loss.
+        guard observedButtonDown else { return }
+        guard let releasedAt else { self.releasedAt = time; return }
+        guard time - releasedAt >= 0.24 else { return }
+        if placingOnNativeSlide { setNativeDrawingToolActive(false) }
+        else { resolveStateDrag() }
+    }
+
     // Native shape placement needs its own first mouse-down. Release exactly
     // one slide gesture and reclaim the canvas on mouse-up, even after a drag
     // out of the slide. Keyboard paste already goes directly to PowerPoint.
@@ -731,11 +884,20 @@ final class TimelineUI: NSObject {
         if active {
             guard isShowing, state >= 0, !busy, !editingNatively, !canvas.hasPointerGesture,
                   !canvas.awaitingMove else { return }
+            invalidateKeyboardDeleteSelection()
         }
-        if active && confirmed && nativeDrawingToolActive { setNativeDrawingToolActive(false) }
+        if active && confirmed && nativeDrawingToolActive {
+            // A committed menu choice may arrive after the explicit Draw click.
+            // Preserve its original marker baseline and consume this gesture once.
+            return
+        }
         guard nativeDrawingToolActive != active else { return }
         nativeDrawingToolActive = active
+        explicitDrawing = active && !confirmed
+        drawingPickerSuspended = false
+        onDrawingArmChanged?(active)
         let restoreAfterPlacement = placingOnNativeSlide
+        if restoreAfterPlacement { stopWatchingRelease() }
         placingOnNativeSlide = false
         if let placementMonitor { NSEvent.removeMonitor(placementMonitor); self.placementMonitor = nil }
         if let observer = placementActivationObserver {
@@ -756,8 +918,10 @@ final class TimelineUI: NSObject {
                     self.nativePlacementMouseDown(at:point,confirmed:confirmed)
                 case .leftMouseUp:
                     if self.placingOnNativeSlide { self.setNativeDrawingToolActive(false) }
+                case .keyDown:
+                    if event.keyCode == 53 || (!self.placingOnNativeSlide && !self.drawingPickerSuspended) { self.setNativeDrawingToolActive(false) }
                 default:
-                    if !self.placingOnNativeSlide { self.setNativeDrawingToolActive(false) }
+                    self.setNativeDrawingToolActive(false)
                 }
             }
             placementActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -776,8 +940,19 @@ final class TimelineUI: NSObject {
 
     func nativePlacementMouseDown(at point:CGPoint,confirmed:Bool) {
         guard nativeDrawingToolActive else { return }
+        switch onDrawingSurface?(point) ?? .editor {
+        case .picker:
+            if canSuspendForDrawingPicker { suspendForDrawingPicker() }
+            else { setNativeDrawingToolActive(false) }
+            return
+        case .other:
+            setNativeDrawingToolActive(false); return
+        case .editor: break
+        }
+        if drawingPickerSuspended { return }
         if lastSlide.contains(point) {
             placingOnNativeSlide = true
+            watchRelease()
             canvasWindow.orderOut(nil)
             backdrop.orderOut(nil)
         } else if confirmed || !lastWindow.contains(point) {
@@ -796,7 +971,7 @@ final class TimelineUI: NSObject {
                 return
             }
             if action == .hide {
-                onHide?(state,item)
+                requestDelete(item)
                 return
             }
         }
@@ -809,7 +984,8 @@ final class TimelineUI: NSObject {
     }
 
     private func pickItem(_ item:TimelineItem?,event:NSEvent) {
-        guard isShowing, state >= 0, !editingNatively, !busy, !canvas.awaitingMove else { return }
+        guard isShowing, state >= 0, !editingNatively, !busy, !nativeDrawingToolActive, !canvas.awaitingMove else { return }
+        invalidateKeyboardDeleteSelection()
         guard let item else {
             canvas.select(nil)
             if pick == nil { onClearSelection?(state) }
@@ -819,6 +995,7 @@ final class TimelineUI: NSObject {
         canvas.select(item)
         guard let action = pick else {
             canvas.beginMove(item,at:canvasWindow.convertPoint(toScreen:event.locationInWindow))
+            if canvas.hasPointerGesture { watchRelease() }
             return
         }
         guard item.movable else {
@@ -829,7 +1006,7 @@ final class TimelineUI: NSObject {
         switch action {
         case .hide:
             endPick()
-            if state > 0 { onHide?(state,item) }
+            requestDelete(item)
         case .animate:
             endPick()
             let point = canvas.convert(event.locationInWindow,from:nil)
@@ -885,7 +1062,14 @@ final class TimelineUI: NSObject {
         menu.command("Delete Here · " + TimelinePresets.visibilityName(preferences.exit,exit:true),
                      enabled:item.movable && canTarget && state > 0 && onHide != nil) { [weak self] in
             guard let self, self.targetStillExists(item,at:index,token:token) else { return }
-            self.onHide?(index,item)
+            self.requestDelete(item)
+        }
+        if onNativeObjectSelection != nil {
+            menu.command("Select in PowerPoint",enabled:item.movable && canTarget) { [weak self] in
+                guard let self, self.targetStillExists(item,at:index,token:token) else { return }
+                self.invalidateKeyboardDeleteSelection()
+                self.onNativeObjectSelection?(index,item)
+            }
         }
         if !item.movable || !canTarget || onAddAnimation == nil { animations.supermenu?.items.first(where:{ $0.submenu === animations })?.isEnabled = false }
         return menu
@@ -902,7 +1086,7 @@ final class TimelineUI: NSObject {
         let menu = NSMenu(title:"Timeline tools")
         menu.autoenablesItems = false
         if state >= 0 {
-            menu.command("Place PowerPoint Drawing Tool",enabled:!busy && !editingNatively,checked:nativeDrawingToolActive) { [weak self] in
+            menu.command("Draw with PowerPoint’s Insert Tool",enabled:!busy && !editingNatively,checked:nativeDrawingToolActive) { [weak self] in
                 guard let self else { return }
                 self.setNativeDrawingToolActive(!self.nativeDrawingToolActive)
             }
@@ -917,13 +1101,16 @@ final class TimelineUI: NSObject {
             for item in (canvas.shown?.items ?? []).reversed() {
                 objects.command(item.name,enabled:canTarget && item.movable,checked:item.key == canvas.selected) { [weak self] in
                     guard let self, self.targetStillExists(item,at:index,token:token) else { return }
+                    self.invalidateKeyboardDeleteSelection()
+                    self.onClearSelection?(index)
                     self.canvas.select(item)
                 }
             }
             menu.addItem(.separator())
-            menu.command("Native Delete, text and formatting edit the base slide",enabled:false) {}
+            menu.command("Native text and formatting edit the base slide",enabled:false) {}
             menu.addItem(.separator())
         }
+        if let onOpenDeleteSettings { menu.command("Accessibility Settings for Delete Key…",onOpenDeleteSettings) }
         let prefs = preferences
         let move = menu.section("Drag · " + (prefs.move == "teleport" ? "Teleport" : "Motion Path"))
         move.command("Animated Motion Path",checked:prefs.move == "path") { [weak self] in self?.writeDefault { $0.move = "path" } }
@@ -959,8 +1146,8 @@ final class TimelineUI: NSObject {
         case .filmstrip:
             let ideal = CGFloat(min(scene?.states.count ?? 0,5)+1)*104+28
             let w = min(max(ideal,358),min(650,limit))
-            let base:CGFloat = w < 328 ? 145 : 115
-            size = NSSize(width:w,height:base + (state >= 0 && !editingNatively ? (w < 365 ? 76 : 53) : 0))
+            let base:CGFloat = w < 350 ? 145 : 115
+            size = NSSize(width:w,height:base)
         case .compact: size = NSSize(width:min(466,limit),height:limit < 325 ? 78 : 48)
         case .badge: size = NSSize(width:min(274,limit),height:limit < 266 ? 72 : 40)
         }
@@ -972,9 +1159,9 @@ final class TimelineUI: NSObject {
             let status = state == 0 ? "PowerPoint edit · Start" : "PowerPoint edit · Click \(state)"
             return timelineNotice.map { status + "\n" + $0 } ?? status
         }
-        if let timelineNotice { return timelineNotice }
-        guard state >= 0 else { return nil }
-        return scene?.states.first { $0.index == state }?.notice
+        let notice = timelineNotice ?? scene?.states.first { $0.index == state }?.notice
+        if let hint = gestureHint { return notice.map { hint + "\n" + $0 } ?? hint }
+        return notice
     }
 
     private func noticeHeight(width: CGFloat) -> CGFloat {
@@ -987,7 +1174,7 @@ final class TimelineUI: NSObject {
     }
 
     private func updateWindows() {
-        guard isShowing, lastWindow.width > 0 else { return }
+        guard isShowing, lastWindow.width > 0, !drawingPickerSuspended else { return }
         if placingOnNativeSlide {
             // PowerPoint paints the new shape under the pointer during placement.
             canvasWindow.orderOut(nil); backdrop.orderOut(nil)
@@ -1045,8 +1232,7 @@ final class TimelineUI: NSObject {
 
     private func resetControls() {
         surface.subviews.forEach { $0.removeFromSuperview() }
-        noticeField = nil; guidance = nil; toolsButton = nil
-        placeButton = nil; animateButton = nil; hideButton = nil
+        noticeField = nil; toolsButton = nil
         tiles = []; filmScroll = nil; filmContent = nil; slider = nil; stateLabel = nil
         progress = nil; addStateButton = nil
     }
@@ -1066,12 +1252,13 @@ final class TimelineUI: NSObject {
         }
         switch mode {
         case .filmstrip:
-            let wraps = w < 328
+            let wraps = w < 350
             let toolsY: CGFloat = wraps ? 35 : 5
             let last = scene?.states.last?.index ?? 0
             let caption = scene?.awaitsInitialScan == false ? "Timeline · \(last) \(last == 1 ? "click" : "clicks")" : "Timeline"
-            let title = label(caption,13,weight:.semibold)
-            title.frame = NSRect(x:13,y:9,width:wraps ? w-93 : w-229,height:21)
+            let title = label(w < 255 ? "Timeline" : caption,13,weight:.semibold)
+            title.toolTip = caption
+            title.frame = NSRect(x:13,y:9,width:wraps ? w-93 : w-250,height:21)
             surface.addSubview(title)
             let spinner = NSProgressIndicator(frame:NSRect(x:wraps ? 157 : title.frame.maxX+4,y:wraps ? 42 : 10,width:14,height:14))
             spinner.style = .spinning; spinner.controlSize = .small
@@ -1079,13 +1266,13 @@ final class TimelineUI: NSObject {
             spinner.toolTip = "Updating native animation"
             spinner.setAccessibilityLabel("Updating native animation")
             surface.addSubview(spinner); progress = spinner
-            addToolsButton(NSRect(x:wraps ? w-72 : w-196,y:5,width:27,height:25))
-            let add = button("+ State",nil,"Add state after the last click",NSRect(x:wraps ? 8 : w-163,y:toolsY,width:57,height:25)) { [weak self] in
+            addToolsButton(NSRect(x:wraps ? w-72 : w-217,y:5,width:27,height:25))
+            let add = button("+ State",nil,"Add state after the last click",NSRect(x:wraps ? 8 : w-184,y:toolsY,width:77,height:25)) { [weak self] in
                 if let self = self, !self.busy { self.onAppend?() }
             }
             addStateButton = add; add.isEnabled = onAppend != nil && !busy
-            _ = button("Scrub","slider.horizontal.3","Use compact scrubber",NSRect(x:wraps ? 68 : w-105,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.compact) }
-            _ = button("Mini","rectangle.compress.vertical","Shrink to corner",NSRect(x:wraps ? 103 : w-73,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.badge) }
+            _ = button("Scrub","slider.horizontal.3","Use compact scrubber",NSRect(x:wraps ? 88 : w-105,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.compact) }
+            _ = button("Mini","rectangle.compress.vertical","Shrink to corner",NSRect(x:wraps ? 122 : w-73,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.badge) }
             _ = button("×","xmark","Close Timeline",NSRect(x:w-37,y:5,width:27,height:25)) { [weak self] in self?.closeRequested() }
             let slot:CGFloat = min(101,max(69,(w-26)/CGFloat(max(2,min((scene?.states.count ?? 0)+1,6)))))
             let y:CGFloat = wraps ? 62 : 32, height:CGFloat = 76
@@ -1112,27 +1299,6 @@ final class TimelineUI: NSObject {
                 scroll.reflectScrolledClipView(scroll.contentView)
             } else if let selected = tiles.first(where: { $0.frameIndex == state && state >= 0 }) {
                 container.scrollToVisible(selected.frame)
-            }
-            if state >= 0 && !editingNatively {
-                let y:CGFloat = wraps ? 143 : 110
-                let gap:CGFloat = 3
-                let placeWidth:CGFloat = min(57,(w-16)*0.25)
-                let animateWidth:CGFloat = min(107,(w-16)*0.43)
-                placeButton = button("Place",nil,"Place one shape with a PowerPoint drawing tool",NSRect(x:8,y:y,width:placeWidth,height:24)) { [weak self] in
-                    guard let self else { return }; self.setNativeDrawingToolActive(!self.nativeDrawingToolActive)
-                }
-                animateButton = button(animateWidth >= 95 ? "Add Animation…" : "Animate…",nil,"Add animation on the next click",NSRect(x:8+placeWidth+gap,y:y,width:animateWidth,height:24)) { [weak self] in
-                    guard let self else { return }; self.beginPick(.animate,from:self.animateButton ?? self.surface)
-                }
-                let hideX = 8+placeWidth+animateWidth+2*gap
-                hideButton = button("Delete Here",nil,"Add an exit at this click and preserve earlier states",NSRect(x:hideX,y:y,width:min(86,w-hideX-5),height:24)) { [weak self] in
-                    guard let self else { return }; self.beginPick(.hide,from:self.surface)
-                }
-                let help = label("",11)
-                help.lineBreakMode = .byWordWrapping; help.maximumNumberOfLines = w < 365 ? 3 : 1
-                help.frame = NSRect(x:12,y:y+27,width:w-24,height:w < 365 ? 43 : 20)
-                help.textColor = .secondaryLabelColor
-                surface.addSubview(help); guidance = help
             }
         case .compact:
             let wraps = w < 325
@@ -1205,7 +1371,7 @@ final class TimelineUI: NSObject {
             s.lastRequested = index
         }
         s.doubleValue = Double(index)
-        choose(index,whileScrubbing:true)
+        choose(index)
     }
 }
 

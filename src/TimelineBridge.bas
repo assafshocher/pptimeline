@@ -668,6 +668,40 @@ Failed:
     RecordError dir, Err.Description
 End Function
 
+' Keep an object selected only in the projected state. Anchor native keyboard
+' input to the slide editing pane before clearing a previous source selection.
+Public Function TLFocusStateCanvas(ByVal folder As String) As Long
+    Dim panel As Pane
+    On Error GoTo Finished
+    If SessionPath(folder) <> mInsertFolder Or Not OnWatchedSlide() Then Exit Function
+    If ActiveWindow.ActivePane.ViewType <> ppViewSlide Then
+        For Each panel In ActiveWindow.Panes
+            If panel.ViewType = ppViewSlide Then
+                panel.Activate
+                Exit For
+            End If
+        Next panel
+    End If
+    If ActiveWindow.ActivePane.ViewType <> ppViewSlide Then Exit Function
+    If ActiveWindow.Selection.Type <> ppSelectionNone Then ActiveWindow.Selection.Unselect
+    If ActiveWindow.ActivePane.ViewType = ppViewSlide And ActiveWindow.Selection.Type = ppSelectionNone Then TLFocusStateCanvas = 1
+Finished:
+End Function
+
+' Check the native selection after a projected Delete keystroke was consumed.
+' A changed caret, pane, window or selected object leaves the slide untouched.
+Public Function TLIsStateShapeSelected(ByVal folder As String, ByVal shapeID As String) As Long
+    On Error GoTo Finished
+    If SessionPath(folder) <> mInsertFolder Or Not OnWatchedSlide() Then Exit Function
+    If ActiveWindow.ActivePane.ViewType <> ppViewSlide Then Exit Function
+    With ActiveWindow.Selection
+        If .Type <> ppSelectionShapes Then Exit Function
+        If .ShapeRange.Count <> 1 Then Exit Function
+        If CStr(.ShapeRange(1).Id) = shapeID Then TLIsStateShapeSelected = 1
+    End With
+Finished:
+End Function
+
 Public Function TLUpdateEntrance(ByVal folder As String, ByVal preset As String) As Long
     Dim dir As String
     On Error GoTo Failed
@@ -1023,10 +1057,36 @@ End Sub
 ' selection and its source are read; this does not query slide animation data.
 Public Function TLCheckNativeText(ByVal folder As String) As Long
     On Error GoTo Finished
-    If SessionPath(folder) <> mInsertFolder Or Not mNativeCaretFlag Then Exit Function
+    If SessionPath(folder) <> mInsertFolder Then Exit Function
+    If Not mNativeCaretFlag And Not mInsertSignalled Then Exit Function
     If mChangingScene Or mInsertActive Or mLiveBusy Or Not OnWatchedSlide() Then Exit Function
     TrackNativeSelection ActiveWindow.Selection
     TLCheckNativeText = 1
+Finished:
+End Function
+
+' GetPressedMso reads Office's own current drawing intent. An unrecognized
+' control on an older Office build is skipped; no command is executed.
+Public Function TLNativeDrawingTool(ByVal folder As String) As Long
+    On Error GoTo Finished
+    If SessionPath(folder) <> mInsertFolder Or Not OnWatchedSlide() Then Exit Function
+    If mChangingScene Or mInsertActive Or mLiveBusy Then Exit Function
+    Dim controls As Variant, id As Variant, pressed As Boolean
+    controls = Array("TextBoxInsert", "TextBoxInsertHorizontal", "TextBoxInsertVertical", _
+        "ShapeRectangle", "ShapeRoundedRectangle", "ShapeOval", "ShapeIsoscelesTriangle", "ShapeStar", _
+        "ShapeRightArrow", "ShapeDownArrow", "ShapeArc", "ShapeLeftBrace", "ShapeRightBrace", _
+        "ShapeRoundedRectangularCallout", "ShapeStraightConnector", "ShapeStraightConnectorArrow", _
+        "ShapeElbowConnector", "ShapeElbowConnectorArrow")
+    On Error Resume Next
+    For Each id In controls
+        pressed = False
+        Err.Clear
+        pressed = Application.CommandBars.GetPressedMso(CStr(id))
+        If Err.Number = 0 And pressed Then
+            TLNativeDrawingTool = 1
+            Exit Function
+        End If
+    Next id
 Finished:
 End Function
 

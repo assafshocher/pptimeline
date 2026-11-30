@@ -52,7 +52,8 @@ namespace PPTimeline
                     continue;
                 }
                 if (fields[0] != "SHAPE") continue;
-                if (fields.Length != 10) throw new InvalidDataException("Incomplete state object.");
+                // Managed state copies may include a logical identity after the editability flag.
+                if (fields.Length < 10 || fields.Length > 11) throw new InvalidDataException("Incomplete state object.");
                 var bounds = new RectangleF(Number(fields[3]), Number(fields[4]), Number(fields[5]), Number(fields[6]));
                 if (bounds.Width < 0 || bounds.Height < 0) throw new InvalidDataException("Invalid object dimensions.");
                 scene.States[Integer(fields[1], 0, scene.LastClick)].Add(new TimelineItem {

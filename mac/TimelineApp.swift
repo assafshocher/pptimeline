@@ -8,6 +8,7 @@ struct TimelineItem {
     let rect: CGRect
     let movable: Bool
     let image: NSImage?
+    var logicalKey: String? = nil
 }
 
 struct TimelineState {
@@ -88,14 +89,39 @@ struct PreviewUpdate {
     mutating func markFailed() { failed = true }
 }
 
-struct NativeCaretActivity {
-    private var checkedEvent: UInt32?
+// A marker can remain on disk after an earlier insertion. Snapshot both files
+// at Draw time and accept only a later write for the same watched slide/click.
+struct PlacementMarkers: Equatable {
+    struct Stamp: Equatable { let modified:Date; let inode:UInt64 }
+    var shape:Stamp?
+    var settled:Stamp?
+    func finished(since initial:Self)->Bool {
+        (shape != nil && shape != initial.shape) || (settled != nil && settled != initial.settled)
+    }
+}
 
-    mutating func claim(armed:Bool,keyAge:TimeInterval,eventCount:UInt32) -> Bool {
-        guard armed, (0...2).contains(keyAge), checkedEvent != eventCount else { return false }
-        checkedEvent = eventCount
+struct PlacementWatch {
+    let window:Int, click:Int, key:String, ticket:UUID, initial:PlacementMarkers
+    func matches(window:Int?,key:String?,click:Int,ticket:UUID,status:NativeStepStatus?)->Bool {
+        guard self.window==window,self.key==key,self.click==click,self.ticket==ticket,
+              case .editing(let steps)=status else { return false }
+        return steps.key==self.key && steps.watchedClick==self.click
+    }
+}
+
+struct NativeCaretActivity {
+    private enum Event:Equatable { case keyboard(UInt32), click(UInt32) }
+    private var checkedEvent: Event?
+
+    mutating func claim(armed:Bool,keyAge:TimeInterval,eventCount:UInt32,
+                        clickAge:TimeInterval = .infinity,clickCount:UInt32 = 0,editingText:Bool = false) -> Bool {
+        let newest: Event = clickAge < keyAge ? .click(clickCount) : .keyboard(eventCount)
+        guard armed, editingText || (0...2).contains(min(keyAge,clickAge)), checkedEvent != newest else { return false }
+        checkedEvent = newest
         return true
     }
+
+    mutating func retry() { checkedEvent = nil }
 }
 
 // Require two matching native counts for the same revision. Until the exact
@@ -179,7 +205,7 @@ enum SceneFormat {
                 continue
             }
             guard f.first == "SHAPE" else { continue }
-            guard f.count == 10, let state = Int(f[1]), (0...last).contains(state),
+            guard (10...11).contains(f.count), let state = Int(f[1]), (0...last).contains(state),
                   let id = Int(f[2]), id > 0, let z = Int(f[7]) else {
                 throw HostError("PowerPoint returned an incomplete object record.")
             }
@@ -192,7 +218,8 @@ enum SceneFormat {
                 }
             }
             let item = TimelineItem(key: String(id), name: String(f[8]), rect: r,
-                                    movable: ["1", "true", "yes"].contains(f[9].lowercased()), image: spriteCache[id])
+                                    movable: ["1", "true", "yes"].contains(f[9].lowercased()), image: spriteCache[id],
+                                    logicalKey:f.count == 11 && !f[10].isEmpty ? String(f[10]) : nil)
             items[state].append((z,item))
         }
         let states = try (0...last).map { index -> TimelineState in
@@ -270,6 +297,40 @@ struct PowerPointWindow: Equatable {
         return document(in:list,pid:app.processIdentifier,attachedTo:id,displays:displays,screenTop:top)
     }
 
+    static func drawingPicker(for app:NSRunningApplication,attachedTo id:Int)->Bool {
+        let rows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+        let pid=app.processIdentifier
+        if drawingPicker(in:rows,pid:pid,attachedTo:id) { return true }
+        // Some macOS releases host application menus outside Office's window
+        // list. Confirm the actual selected menu and the underlying normal window.
+        guard drawingPicker(in:rows,pid:pid,attachedTo:id,insertMenuSelected:true), AXIsProcessTrusted() else {return false}
+        let ax=AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(ax,0.10)
+        func value(_ e:AXUIElement,_ key:String) -> CFTypeRef? {
+            var v:CFTypeRef?
+            return AXUIElementCopyAttributeValue(e,key as CFString,&v) == .success ? v : nil
+        }
+        guard let menu=value(ax,kAXMenuBarAttribute),CFGetTypeID(menu)==AXUIElementGetTypeID(),
+              let items=value(menu as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        return items.contains { item in
+            value(item,kAXTitleAttribute) as? String == "Insert" && (value(item,kAXSelectedAttribute) as? NSNumber)?.boolValue == true
+        }
+    }
+
+    static func drawingPicker(in list:[[String:Any]],pid:pid_t,attachedTo id:Int,insertMenuSelected:Bool=false)->Bool {
+        var hasPicker = false
+        for w in list where w[kCGWindowOwnerPID as String] as? Int == Int(pid) {
+            guard let level=w[kCGWindowLayer as String] as? Int,let n=w[kCGWindowNumber as String] as? Int,
+                  let b=w[kCGWindowBounds as String] as? [String:Any],let r=CGRect(dictionaryRepresentation:b as CFDictionary) else { continue }
+            if level == NSWindow.Level.normal.rawValue && r.width >= 180 && r.height >= 100 { return n == id && (hasPicker || insertMenuSelected) }
+            let name=(w[kCGWindowName as String] as? String ?? "").lowercased()
+            if level == NSWindow.Level.popUpMenu.rawValue || level == NSWindow.Level.mainMenu.rawValue ||
+                (level > NSWindow.Level.normal.rawValue && ["shapes","insert shape","insert shapes"].contains(name)) { hasPicker = true; continue }
+            if level >= NSWindow.Level.modalPanel.rawValue && r.width >= 180 && r.height >= 100 { return false }
+        }
+        return false
+    }
+
     static func document(in list:[[String:Any]], pid:pid_t, attachedTo attached:Int?,
                          displays:[CGRect], screenTop:CGFloat) -> PowerPointWindow? {
         let owned = list.filter { $0[kCGWindowOwnerPID as String] as? Int == Int(pid) }
@@ -302,23 +363,156 @@ struct PowerPointWindow: Equatable {
     }
 }
 
-// PowerPoint exposes the active Ribbon Text Box tool as a checked checkbox.
-// Do not infer a placement tool from an Insert tab, gallery, or an arrow cursor.
-private func ribbonTextBoxIsArmed(at point:CGPoint,pid:pid_t) -> Bool {
-    let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app,0.12)
-    var hit: AXUIElement?
-    guard AXUIElementCopyElementAtPosition(app,Float(point.x),Float(point.y),&hit) == .success,
-          let hit else { return false }
-    func value(_ field:String) -> CFTypeRef? {
-        var result: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(hit,field as CFString,&result) == .success else { return nil }
-        return result
+// A menu action or a selected drawing control is positive evidence. Merely
+// opening Insert, hovering a shape, or pressing a gallery heading is not.
+struct DrawingControl {
+    let role: String
+    let title: String
+    var identifier: String = ""
+    var enabled = true
+    var checked = false
+    var submenu = false
+}
+
+enum DrawingCommand {
+    static func checkedTextBox(_ control:DrawingControl) -> Bool {
+        control.enabled && control.checked && control.role == kAXCheckBoxRole &&
+            (control.title == "Text Box" || ["TextBoxInsert","TextBoxInsertHorizontal","TextBoxInsertVertical"].contains(control.identifier))
     }
-    guard value(kAXRoleAttribute) as? String == kAXCheckBoxRole,
-          value(kAXTitleAttribute) as? String == "Text Box",
-          (value(kAXEnabledAttribute) as? NSNumber)?.boolValue == true else { return false }
-    return (value(kAXValueAttribute) as? NSNumber)?.boolValue == true
+
+    static func singlePlacement(_ control:DrawingControl, ancestors:[DrawingControl]) -> Bool {
+        guard control.enabled, !control.submenu,
+              [kAXMenuItemRole,kAXButtonRole,kAXRadioButtonRole,kAXCellRole,kAXCheckBoxRole].contains(control.role),
+              !control.title.isEmpty else { return false }
+        let titles = ancestors.map { $0.title.lowercased() }
+        let name = control.title.lowercased()
+        let inInsertMenu = ancestors.contains { $0.role == kAXMenuBarItemRole && $0.title == "Insert" }
+        if name == "text box" && inInsertMenu && control.role == kAXMenuItemRole { return true }
+        let shapeMenu = inInsertMenu && titles.contains(where:{ ["shape","shapes"].contains($0) })
+        let galleryContainer = ancestors.contains { [kAXMenuRole,kAXGridRole,kAXListRole,kAXOutlineRole].contains($0.role) }
+        let insertGallery = ancestors.contains { $0.identifier == "ShapesInsertGallery" } ||
+            (titles.contains("insert shapes") && galleryContainer)
+        guard shapeMenu || insertGallery,
+              !([name]+titles).contains(where:{ $0.contains("change shape") || $0.contains("edit shape") }),
+              !["shape","shapes","insert shapes","recently used shapes","more shapes","new drawing canvas",
+                "lines","rectangles","basic shapes","block arrows","equation shapes","flowchart","stars and banners",
+                "callouts","action buttons","lock drawing mode","curve","scribble"].contains(name),
+              !name.hasPrefix("freeform"),
+              !name.hasSuffix("…"), !name.hasSuffix("...") else { return false }
+        return true
+    }
+}
+
+struct DrawingPress {
+    var point: CGPoint
+    var click: UInt32
+    var keys: UInt32
+    var ticket: UUID
+
+    func matches(_ release:DrawingPress) -> Bool {
+        click == release.click && keys == release.keys && ticket == release.ticket &&
+            hypot(point.x-release.point.x,point.y-release.point.y) <= 4
+    }
+}
+
+struct DrawingInput: Equatable {
+    let ticket: UUID
+    let window: Int
+    let state: Int
+    let clicks: UInt32
+    let keys: UInt32
+}
+
+// Keep the latest unfinished input if a cached preview is being refreshed.
+// An idle host tick can only drain an existing request.
+struct DrawingProbeQueue {
+    var pending: DrawingInput?
+    var checking = false
+
+    mutating func take(current:DrawingInput?,ready:Bool) -> DrawingInput? {
+        guard let pending else { return nil }
+        guard current == pending else { self.pending = nil; return nil }
+        guard ready, !checking else { return nil }
+        self.pending = nil
+        checking = true
+        return pending
+    }
+}
+
+private struct DrawingElement {
+    let control: DrawingControl
+    let parent: AXUIElement?
+
+    init?(_ element:AXUIElement) {
+        // Read a single ancestor at a time. Never walk PowerPoint's slide tree.
+        let names = [kAXRoleAttribute,kAXTitleAttribute,kAXDescriptionAttribute,kAXIdentifierAttribute,
+                     kAXEnabledAttribute,kAXValueAttribute,kAXParentAttribute]
+        var result:CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element,names as CFArray,[],&result) == .success,
+              let values = result as? [AnyObject], values.count == names.count,
+              let role = values[0] as? String else { return nil }
+        let title = (values[1] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (values[2] as? String ?? "")
+        var childCount = 0
+        if role == kAXMenuItemRole { AXUIElementGetAttributeValueCount(element,kAXChildrenAttribute as CFString,&childCount) }
+        control = DrawingControl(role:role,title:title,identifier:values[3] as? String ?? "",
+                                 enabled:(values[4] as? NSNumber)?.boolValue ?? (role == kAXMenuItemRole),
+                                 checked:(values[5] as? NSNumber)?.boolValue == true,submenu:childCount>0)
+        parent = CFGetTypeID(values[6]) == AXUIElementGetTypeID() ? (values[6] as! AXUIElement) : nil
+    }
+
+    static func at(_ point:CGPoint,app:AXUIElement) -> DrawingElement? {
+        var hit:AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app,Float(point.x),Float(point.y),&hit) == .success,
+              let hit else { return nil }
+        return DrawingElement(hit)
+    }
+
+    // A ribbon icon's leaf can be an AXImage or AXStaticText below its button.
+    func actionable() -> DrawingElement? {
+        var node = self
+        for _ in 0..<3 {
+            if ![kAXImageRole,kAXStaticTextRole].contains(node.control.role) { return node }
+            guard let p = node.parent, let next = DrawingElement(p) else { return nil }
+            node = next
+        }
+        return nil
+    }
+
+    func isPlacementCommand() -> Bool {
+        guard let leaf = actionable(),
+              [kAXMenuItemRole,kAXButtonRole,kAXRadioButtonRole,kAXCellRole,kAXCheckBoxRole].contains(leaf.control.role),
+              leaf.control.enabled, !leaf.control.submenu else { return false }
+        var ancestors:[DrawingControl] = [], parent = leaf.parent
+        for _ in 0..<12 {
+            guard let p = parent, let node = DrawingElement(p), node.control.role != kAXApplicationRole else { break }
+            ancestors.append(node.control)
+            if node.control.role == kAXWindowRole { break }
+            parent = node.parent
+        }
+        return DrawingCommand.singlePlacement(leaf.control,ancestors:ancestors)
+    }
+}
+
+private final class DrawingMenuObserver {
+    let observer: AXObserver
+    let selected: (AXUIElement) -> Void
+
+    init?(pid:pid_t,app:AXUIElement,selected:@escaping (AXUIElement)->Void) {
+        self.selected = selected
+        var raw: AXObserver?
+        guard AXObserverCreate(pid,{ _,element,_,ptr in
+            guard let ptr else { return }
+            Unmanaged<DrawingMenuObserver>.fromOpaque(ptr).takeUnretainedValue().selected(element)
+        },&raw) == .success, let raw else { return nil }
+        observer = raw
+        guard AXObserverAddNotification(raw,app,kAXMenuItemSelectedNotification as CFString,
+                                        Unmanaged.passUnretained(self).toOpaque()) == .success else { return nil }
+        CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(raw),.commonModes)
+    }
+
+    deinit {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes)
+    }
 }
 
 private func fourCC(_ value: String) -> UInt32 {
@@ -396,7 +590,7 @@ struct ReadyFrame {
     let scene: TimelineScene
     let geometry: HostGeometry
     let state: Int
-    let steps: NativeSteps?
+    let steps: NativeSteps
 }
 
 final class PowerPointBridge {
@@ -430,6 +624,10 @@ final class PowerPointBridge {
 
     private func invoke(_ name:String,timeout:TimeInterval) throws -> Int {
         try runMacro(name,[folder.path],timeout)
+    }
+
+    func drawingToolIsPressed() -> Bool {
+        watching && (try? invoke("TLNativeDrawingTool",timeout:0.8)) == 1
     }
 
     func enableSupport() throws {
@@ -516,6 +714,12 @@ final class PowerPointBridge {
             throw HostError(failureText("PowerPoint could not select this object."))
         }
     }
+    func protectStateSelection() -> Bool {
+        watching && (try? invoke("TLFocusStateCanvas",timeout:2)) == 1
+    }
+    func nativeShapeIsSelected(_ id:String) -> Bool {
+        watching && (try? runMacro("TLIsStateShapeSelected",[folder.path,id],2)) == 1
+    }
     func move(scene: TimelineScene, state: Int, item: TimelineItem, target: CGPoint, style:String = "path") throws {
         let values = [item.rect.minX,item.rect.minY,target.x,target.y].map {
             String(format:"%.5f",locale:Locale(identifier:"en_US_POSIX"),Double($0))
@@ -557,12 +761,26 @@ final class PowerPointBridge {
         return NativeStepStatus.parse(data)
     }
 
-    func checkNativeText() throws {
-        _ = try invoke("TLCheckNativeText",timeout:2)
+    func checkNativeText() throws -> Bool {
+        try invoke("TLCheckNativeText",timeout:2) == 1
     }
 
     func hasMarker(_ name: String) -> Bool {
         FileManager.default.fileExists(atPath:folder.appendingPathComponent(name).path)
+    }
+    func watchEnded(on key:String) -> Bool {
+        guard hasMarker("insert-navigated") else { return false }
+        if case .editing(let steps) = nativeSteps(), steps.key == key, steps.watchedClick >= 0 { return false }
+        return true
+    }
+    func placementMarkers(edit:PreviewUpdate.NativeEdit?) -> PlacementMarkers {
+        func stamp(_ name:String)->PlacementMarkers.Stamp? {
+            guard let a=try? FileManager.default.attributesOfItem(atPath:folder.appendingPathComponent(name).path),
+                  let date=a[.modificationDate] as? Date,let n=a[.systemFileNumber] as? NSNumber else {return nil}
+            return .init(modified:date,inode:n.uint64Value)
+        }
+        return PlacementMarkers(shape:edit == .placedShapes ? stamp("insert-native-edit") : nil,
+                                settled:stamp("insert-native-settled"))
     }
     var nativeEdit: PreviewUpdate.NativeEdit? {
         switch try? readUTF8(folder.appendingPathComponent("insert-native-edit")) {
@@ -625,11 +843,32 @@ final class PowerPointBridge {
         }
     }
 
+    // A begin is acknowledged by a native watch on this exact slide and click.
+    // PowerPoint can deliver a window activation between begin and publication.
+    func armedFrame(scene:TimelineScene,state:Int,entrance:Int,geometry:HostGeometry) throws -> ReadyFrame {
+        func confirmed(_ status:NativeStepStatus?) -> ReadyFrame? {
+            guard case .editing(let steps) = status, steps.key == geometry.key,
+                  steps.lastClick == scene.states.count - 1, steps.watchedClick == state else { return nil }
+            return ReadyFrame(scene:scene,geometry:geometry,state:state,steps:steps)
+        }
+        try beginInsertion(scene:scene,state:state,entrance:entrance)
+        if !hasMarker("insert-navigated"), let frame = confirmed(nativeSteps()) { return frame }
+        try startNativeSteps()
+        let fresh = nativeSteps()
+        if let frame = confirmed(fresh) { return frame }
+        if case .editing(let steps) = fresh, steps.key == geometry.key, steps.watchedClick == -1,
+           steps.lastClick == scene.states.count - 1, try self.geometry()?.key == geometry.key {
+            try beginInsertion(scene:scene,state:state,entrance:entrance)
+            if let frame = confirmed(nativeSteps()) { return frame }
+        }
+        throw HostError("PowerPoint changed the active slide or click before editing was ready.")
+    }
+
     func finishInsertion() throws -> EditResult {
         guard watching else { return .clean }
-        // Navigation events in PowerPoint settle and release the original slide
-        // before posting this marker. Never interrupt the newly selected slide.
-        if !hasMarker("insert-navigated"), try invoke("TLFinishInsert",timeout:15) != 1 {
+        // TLFinishInsert is scoped to this folder and is idempotent after a
+        // native navigation. It can return the saved result of a released watch.
+        if try invoke("TLFinishInsert",timeout:15) != 1 {
             throw HostError(failureText("PowerPoint could not set the appearance of the new objects."))
         }
         watching = false
@@ -646,6 +885,116 @@ final class PowerPointBridge {
         }
         return fallback
     }
+}
+
+// One direct state selection owns at most one unmodified Delete gesture. Key
+// repeats and the matching key-up belong to the same consumed press.
+struct DeleteKeyFilter {
+    enum Action: Equatable { case pass, cancel, choose, suppress }
+    var armed = true
+    private(set) var held: Int64?
+    private var awaitingChoice = false
+
+    init(armed:Bool = true) { self.armed = armed }
+
+    mutating func route(_ type:CGEventType, code:Int64 = 0, flags:CGEventFlags = [],
+                        repeating:Bool = false, valid:() -> Bool) -> Action {
+        if held == code {
+            if type == .keyUp {
+                held = nil
+                if armed && !awaitingChoice { awaitingChoice = true; return .choose }
+                return .suppress
+            }
+            if type == .keyDown && repeating { return .suppress }
+        }
+        guard armed else { return .pass }
+        if type == .keyUp { return .pass }
+        guard type == .keyDown, (code == 51 || code == 117), !repeating,
+              flags.intersection([.maskShift,.maskControl,.maskAlternate,.maskCommand]).isEmpty,
+              (awaitingChoice || valid()) else { armed = false; return .cancel }
+        held = code
+        return .suppress
+    }
+}
+
+private func nativeTextFieldHasFocus(_ app:AXUIElement) -> Bool {
+    var focused: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app,kAXFocusedUIElementAttribute as CFString,&focused) == .success,
+          let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+    var value: CFTypeRef?
+    let field = focused as! AXUIElement
+    guard AXUIElementCopyAttributeValue(field,kAXRoleAttribute as CFString,&value) == .success,
+          let role = value as? String else { return false }
+    return [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole].contains(role)
+}
+
+private final class PowerPointDeleteTap {
+    private var filter = DeleteKeyFilter()
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var valid: () -> Bool = { false }
+    private var choose: () -> Void = {}
+    private var invalidate: () -> Void = {}
+
+    func arm(pid:pid_t,valid:@escaping () -> Bool,choose:@escaping () -> Void,invalidate:@escaping () -> Void) -> Bool {
+        disarm()
+        guard AXIsProcessTrusted(), filter.held == nil else { return false }
+        let mask = [CGEventType.keyDown,.keyUp,.leftMouseDown,.rightMouseDown,.otherMouseDown].reduce(CGEventMask(0)) {
+            $0 | (CGEventMask(1) << $1.rawValue)
+        }
+        guard let port = CGEvent.tapCreateForPid(pid:pid,place:.headInsertEventTap,options:.defaultTap,eventsOfInterest:mask,
+            callback:{ _,type,event,context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                return Unmanaged<PowerPointDeleteTap>.fromOpaque(context).takeUnretainedValue().receive(type,event)
+            },userInfo:Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        self.port = port
+        self.valid = valid; self.choose = choose; self.invalidate = invalidate
+        filter = DeleteKeyFilter()
+        let source = CFMachPortCreateRunLoopSource(nil,port,0)
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(),source,.commonModes)
+        CGEvent.tapEnable(tap:port,enable:true)
+        return true
+    }
+
+    private func receive(_ type:CGEventType,_ event:CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            let lost = invalidate
+            stop()
+            DispatchQueue.main.async(execute:lost)
+            return Unmanaged.passUnretained(event)
+        }
+        let key = (type == .keyDown || type == .keyUp) ? event.getIntegerValueField(.keyboardEventKeycode) : -1
+        let action = filter.route(type,code:key,flags:event.flags,
+            repeating:type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,valid:valid)
+        switch action {
+        case .pass: return Unmanaged.passUnretained(event)
+        case .cancel:
+            let lost = invalidate
+            disarm()
+            DispatchQueue.main.async(execute:lost)
+            return Unmanaged.passUnretained(event)
+        case .choose:
+            DispatchQueue.main.async(execute:choose)
+            return nil
+        case .suppress:
+            if !filter.armed && filter.held == nil { stop() }
+            return nil
+        }
+    }
+
+    func disarm() {
+        filter.armed = false
+        if filter.held == nil { stop() }
+    }
+    func stop() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(),source,.commonModes) }
+        if let port { CFMachPortInvalidate(port) }
+        source = nil; port = nil
+        filter = DeleteKeyFilter(armed:false)
+        valid = { false }; choose = {}; invalidate = {}
+    }
+    deinit { stop() }
 }
 
 final class TimelineController: NSObject, NSApplicationDelegate {
@@ -670,15 +1019,29 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     private var renderedState = 0
     private var nativeWindow: PowerPointWindow?
     private var previewWindow: PowerPointWindow?
+    private var geometryInput: (clicks:UInt32,scrolls:UInt32)?
     private var attachedWindowID: Int?
+    private var drawScope:PlacementWatch?
     private var hostProcess: NSRunningApplication?
+    private let deleteTap = PowerPointDeleteTap()
+    private var deleteTicket = UUID()
+    private var explainedDeleteAccess = false
     private var request = UUID()
+    private var recoveredLostWatch = false
     private var queuedState: Int?
     private var pendingNotice: String?
     private let initialMaster = TimelineScene(token:"",size:CGSize(width:16,height:9),master:nil,
         states:[TimelineState(index:0,title:"View states",image:nil,items:[])],background:.white,backgroundImage:nil)
     private var timer: Timer?
     private var ribbonMonitor: Any?
+    private var drawingMenuObserver: DrawingMenuObserver?
+    private var drawingProbe = DrawingProbeQueue()
+    private var lastDrawingKeys: UInt32?
+    private var keyboardDrawingInput: DrawingInput?
+    private var drawingCancelTimer: Timer?
+    private let drawingQueries = DispatchQueue(label:"local.slideflow.drawing-command",qos:.userInitiated)
+    // Only touched on drawingQueries. Menus often disappear before mouse-up.
+    private var pressedDrawingControl: DrawingPress?
     private var markerObserver: DispatchSourceFileSystemObject?
     private var working = false
     private var inspecting = false
@@ -698,14 +1061,24 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ui.onDrawingArmChanged = { [weak self] armed in
+            guard let self else { return }
+            self.drawScope = nil
+            guard armed, let bridge=self.bridge,let id=self.attachedWindowID,let key=self.geometry?.key else { return }
+            self.drawScope = PlacementWatch(window:id,click:self.current,key:key,ticket:self.request,initial:bridge.placementMarkers(edit:bridge.nativeEdit))
+        }
+        ui.onDrawingSurface = { [weak self] point in self?.drawingSurface(at:point) ?? .other }
         ui.onState = { [weak self] in self?.changeState($0) }
         ui.onClose = { [weak self] in self?.close() }
         ui.onMove = { [weak self] state, item, point in self?.move(state:state,item:item,target:point) }
         ui.onObjectClick = { [weak self] state, item in self?.selectObject(state:state,item:item) }
         ui.onClearSelection = { [weak self] state in self?.selectObject(state:state,item:nil) }
         ui.onAppend = { [weak self] in self?.append() }
-        ui.onHide = { [weak self] state, item in
-            self?.author(state:state,item:item,kind:"hide",preset:AnimationDefaults.current.exit)
+        ui.onKeyboardDeleteInvalidated = { [weak self] in self?.invalidateDeleteKey() }
+        ui.onNativeObjectSelection = { [weak self] state,item in self?.selectObject(state:state,item:item,explicitNative:true) }
+        if !AXIsProcessTrusted() { offerDeleteSettings() }
+        ui.onHide = { [weak self] state, item, kind in
+            self?.author(state:state,item:item,kind:kind,preset:AnimationDefaults.current.exit)
         }
         ui.onAddAnimation = { [weak self] state, item, kind, preset in
             self?.author(state:state,item:item,kind:kind,preset:preset)
@@ -724,33 +1097,151 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(applicationChanged),
                                                          name:NSWorkspace.didActivateApplicationNotification, object:nil)
-        observeNativeDrawingTool()
         start()
     }
 
-    private func observeNativeDrawingTool() {
-        // If Accessibility is unavailable, the explicit Place control still works.
-        guard AXIsProcessTrusted() else { return }
-        ribbonMonitor = NSEvent.addGlobalMonitorForEvents(matching:.leftMouseUp) { [weak self] event in
-            guard let self, self.current >= 0, !self.nativeEditing, !self.working, !self.closing,
-                  let pid = self.ppt?.processIdentifier, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  let window = self.nativeWindow, let point = event.cgEvent?.location else { return }
-            let location = CGPoint(x:point.x,y:(NSScreen.screens.first?.frame.maxY ?? 0) - point.y)
-            guard window.frame.contains(location), location.y >= window.frame.maxY - 190 else { return }
-            let ticket = self.request
-            let source = CGEventSourceStateID.combinedSessionState
-            let clicks = CGEventSource.counterForEventType(source,eventType:.leftMouseDown)
-            let keys = CGEventSource.counterForEventType(source,eventType:.keyDown)
-            DispatchQueue.global(qos:.userInitiated).async {
-                guard ribbonTextBoxIsArmed(at:point,pid:pid) else { return }
-                DispatchQueue.main.async {
-                    guard self.request == ticket, !self.closing, !self.nativeEditing, !self.working,
-                          self.nativeWindow?.id == window.id, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                          NSEvent.pressedMouseButtons == 0,
-                          CGEventSource.counterForEventType(source,eventType:.leftMouseDown) == clicks,
-                          CGEventSource.counterForEventType(source,eventType:.keyDown) == keys else { return }
-                    self.ui.setNativeDrawingToolActive(true,confirmed:true)
+    // Used on the main thread before and after each asynchronous read.
+    private func drawingInput() -> DrawingInput? {
+        guard current >= 0, !nativeEditing, !closing, liveStatus != .showing,
+              let id = attachedWindowID, let app = ppt,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
+        let source = CGEventSourceStateID.combinedSessionState
+        return DrawingInput(ticket:request,window:id,state:current,
+            clicks:CGEventSource.counterForEventType(source,eventType:.leftMouseDown),
+            keys:CGEventSource.counterForEventType(source,eventType:.keyDown))
+    }
+
+    private func confirmDrawingTool(_ input:DrawingInput,retries:Int = 3) {
+        guard drawingInput() == input, !ui.hasStateDrag, !ui.awaitingNativePlacement,
+              let app = ppt else { return }
+        if working { drawingProbe.pending = input; return }
+        guard NSEvent.pressedMouseButtons == 0,
+              let editor = PowerPointWindow.visible(for:app,attachedTo:input.window), editor.id == input.window else {
+            if retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.045) { [weak self] in self?.confirmDrawingTool(input,retries:retries-1) }
+            }
+            return
+        }
+        if !wasForeground || nativeWindow != editor {
+            nativeWindow = editor
+            wasForeground = true
+            display()
+        }
+        ui.setNativeDrawingToolActive(true,confirmed:true)
+        // Without Accessibility, AppKit can withhold global key events. Watch the
+        // aggregate count while the tool is armed so Escape can reclaim the canvas.
+        drawingCancelTimer?.invalidate()
+        let timer = Timer(timeInterval:1.0/60,repeats:true) { [weak self] timer in
+            guard let self, self.ui.awaitingNativePlacement, !self.closing else { timer.invalidate(); return }
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            if CGEventSource.counterForEventType(.combinedSessionState,eventType:.keyDown) != input.keys {
+                self.ui.setNativeDrawingToolActive(false)
+                timer.invalidate()
+            }
+        }
+        RunLoop.main.add(timer,forMode:.common)
+        drawingCancelTimer = timer
+    }
+
+    private func runDrawingProbe() {
+        guard let pending = drawingProbe.pending, let bridge else { return }
+        let idle = !working && !ui.awaitingNativePlacement && !ui.hasStateDrag && NSEvent.pressedMouseButtons == 0
+        let currentInput = drawingInput()
+        let sameEditor = idle && currentInput == pending && ppt.flatMap {
+            PowerPointWindow.visible(for:$0,attachedTo:pending.window)
+        }?.id == pending.window
+        guard let input = drawingProbe.take(current:currentInput,ready:sameEditor) else { return }
+        operations.async {
+            let available = DispatchQueue.main.sync {
+                self.drawingInput() == input && !self.working && !self.ui.hasStateDrag &&
+                    !self.ui.awaitingNativePlacement && NSEvent.pressedMouseButtons == 0
+            }
+            let pressed = available && bridge.drawingToolIsPressed()
+            DispatchQueue.main.async {
+                self.drawingProbe.checking = false
+                if !available, self.drawingProbe.pending == nil, self.drawingInput() == input {
+                    self.drawingProbe.pending = input
                 }
+                if pressed { self.confirmDrawingTool(input) }
+                if available { self.runDrawingProbe() }
+            }
+        }
+    }
+
+    private func inspectDrawingKeyboard() {
+        let source = CGEventSourceStateID.combinedSessionState
+        let keys = CGEventSource.counterForEventType(source,eventType:.keyDown)
+        let changed = lastDrawingKeys.map { $0 != keys } == true
+        lastDrawingKeys = keys
+        guard changed || keyboardDrawingInput != nil else { runDrawingProbe(); return }
+        guard let bridge, let input = drawingInput(), !ui.hasStateDrag, !ui.awaitingNativePlacement,
+              !bridge.hasMarker("insert-native-caret"), bridge.nativeEdit != .text else {
+            keyboardDrawingInput = nil
+            return
+        }
+        if changed { keyboardDrawingInput = input }
+        guard keyboardDrawingInput == input else { keyboardDrawingInput = nil; runDrawingProbe(); return }
+        if CGEventSource.secondsSinceLastEventType(source,eventType:.keyDown) > 0.18 {
+            keyboardDrawingInput = nil
+            drawingProbe.pending = input
+        }
+        runDrawingProbe()
+    }
+
+    private func observeNativeDrawingTool() {
+        guard ribbonMonitor == nil, let pid = ppt?.processIdentifier else { return }
+        let ax = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(ax,0.12)
+        let source = CGEventSourceStateID.combinedSessionState
+        lastDrawingKeys = CGEventSource.counterForEventType(source,eventType:.keyDown)
+        func armWhenConfirmed(_ query:@escaping () -> Bool) {
+            guard let input = drawingInput() else { return }
+            drawingQueries.async { [weak self] in
+                if query() { DispatchQueue.main.async { self?.confirmDrawingTool(input) } }
+            }
+        }
+
+        // Standard macOS menus provide committed commands for mouse and keyboard.
+        // Custom Office galleries can instead expose a leaf only while it is pressed.
+        var registeredMenu = false
+        func registerMenuIfTrusted() {
+            guard !registeredMenu, AXIsProcessTrusted() else { return }
+            registeredMenu = true
+            drawingMenuObserver = DrawingMenuObserver(pid:pid,app:ax) { element in
+                armWhenConfirmed { DrawingElement(element)?.isPlacementCommand() == true }
+            }
+        }
+        registerMenuIfTrusted()
+        ribbonMonitor = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.leftMouseUp]) { [weak self] event in
+            guard let self, let input = self.drawingInput(), !self.ui.hasStateDrag, !self.ui.awaitingNativePlacement,
+                  let point = event.cgEvent?.location else { return }
+            // A global mouse release reached PowerPoint (local state-canvas gestures
+            // are handled by AppKit). Query once even if AX cannot read the gallery.
+            if event.type == .leftMouseUp {
+                self.lastDrawingKeys = input.keys
+                self.drawingProbe.pending = input
+                self.runDrawingProbe()
+            }
+            guard AXIsProcessTrusted(), !self.working else { return }
+            registerMenuIfTrusted()
+            let press = DrawingPress(point:point,click:CGEventSource.counterForEventType(source,eventType:.leftMouseDown),
+                                     keys:CGEventSource.counterForEventType(source,eventType:.keyDown),ticket:self.request)
+            if event.type == .leftMouseDown {
+                self.drawingQueries.async {
+                    let hit = DrawingElement.at(point,app:ax)
+                    self.pressedDrawingControl = hit?.isPlacementCommand() == true ? press : nil
+                }
+                return
+            }
+            armWhenConfirmed {
+                let pressed = self.pressedDrawingControl
+                self.pressedDrawingControl = nil
+                let hit = DrawingElement.at(point,app:ax)?.actionable()
+                if let hit, DrawingCommand.checkedTextBox(hit.control) { return true }
+                // A dismissed choice counts only at the physical release of that same click.
+                // A drag out of a menu item, a remaining submenu, and Escape do not arm placement.
+                guard let hit, pressed?.matches(press) == true else { return false }
+                return !hit.isPlacementCommand()
             }
         }
     }
@@ -825,6 +1316,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                     self.prepared = true
                     self.working = false
                     self.ui.hide()
+                    self.observeNativeDrawingTool()
                     self.observeMarkers(in:bridge.folder)
                     self.startTimer()
                     self.tick()
@@ -848,6 +1340,8 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     @objc private func applicationChanged() {
         guard prepared, !closing else { return }
         if !foreground {
+            invalidateDeleteKey()
+            deleteTap.stop()
             wasForeground = false
             ui.hide()
         } else {
@@ -866,13 +1360,29 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         observer.resume()
     }
 
+    private func drawingScopeMatches(_ status:NativeStepStatus?) -> Bool {
+        drawScope?.matches(window:attachedWindowID,key:geometry?.key,click:current,ticket:request,status:status) == true
+    }
+    private func drawingSurface(at point:CGPoint) -> DrawingInputSurface {
+        guard let app=ppt,let scope=drawScope,NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+              drawingScopeMatches(bridge?.nativeSteps()),!closing else { return .other }
+        if PowerPointWindow.drawingPicker(for:app,attachedTo:scope.window) { return .picker }
+        guard PowerPointWindow.visible(for:app,attachedTo:scope.window)?.id == scope.window else { return .other }
+        // The application menu bar can be on a different display from the slide.
+        if NSScreen.screens.contains(where:{$0.frame.contains(point) && point.y >= $0.frame.maxY-NSStatusBar.system.thickness}) { return .picker }
+        return nativeWindow?.frame.contains(point) == true ? .editor : .other
+    }
+
     private func checkMarkers() {
         guard prepared, !closing, !working, let bridge else { return }
         if let notice = bridge.takeAnimationNotice() { ui.showNotice(notice) }
-        if current >= 0, bridge.hasMarker("insert-navigated") {
-            enterMaster(clearScene:true,focus:false)
-            return
-        }
+        // A marker may outlive the event which wrote it. The live record
+        // identifies the slide and distinguishes an unarmed watch from a
+        // deleted click. Its atomic replacement can briefly leave no record.
+        let status = bridge.nativeSteps()
+        if drawScope != nil, let status, !drawingScopeMatches(status) { ui.setNativeDrawingToolActive(false) }
+        if current >= 0, bridge.hasMarker("insert-navigated"), let status,
+           status != liveStatus { updateNativeSteps(status); return }
         if current >= 0, bridge.hasMarker("insert-show") {
             wasForeground = false
             ui.hide()
@@ -883,16 +1393,21 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         guard !ui.hasStateDrag else { return }
         if current >= 0 {
             let edit = bridge.nativeEdit, settled = bridge.hasMarker("insert-native-settled")
+            if let scope=drawScope, drawingScopeMatches(status), NSEvent.pressedMouseButtons & 1 == 0,
+               bridge.placementMarkers(edit:edit).finished(since:scope.initial) {
+                ui.setNativeDrawingToolActive(false)
+            }
             previewUpdate.observe(edit:edit,settled:settled)
             if previewUpdate.editing && !nativeEditing {
                 nativeEditing = true
                 ui.showNativeEditing()
-            } else if nativeEditing && (edit == .placedShapes || settled) {
+            } else if nativeEditing && !previewUpdate.editing {
+                if edit == nil && !settled { previewUpdate.invalidate() }
                 nativeEditing = false
                 display()
             }
         }
-        guard let status = bridge.nativeSteps(), liveStatus != status else { return }
+        guard let status, liveStatus != status else { return }
         updateNativeSteps(status)
     }
 
@@ -920,6 +1435,16 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 guard geometry?.key == steps.key, steps.watchedClick >= 0 else {
                     if steps.watchedClick == -2 {
                         pendingNotice = "The selected click was removed or its order became ambiguous. Timeline returned to Master."
+                    } else if steps.key == geometry?.key {
+                        if steps.watchedClick == -1, !recoveredLostWatch, steps.matches(renderedSteps),
+                           foreground, let app = ppt, let window = nativeWindow,
+                           PowerPointWindow.visible(for:app,attachedTo:window.id)?.id == window.id {
+                            recoveredLostWatch = true
+                            // The native bridge checks the document and token again before arming.
+                            frameAction(.select(current))
+                            return
+                        }
+                        pendingNotice = "PowerPoint released this timeline state. Select the click again to edit it."
                     }
                     enterMaster(clearScene:geometry?.key != steps.key,focus:false)
                     return
@@ -932,21 +1457,39 @@ final class TimelineController: NSObject, NSApplicationDelegate {
 
     private func tick() {
         guard prepared, !closing, let bridge else { return }
+        inspectDrawingKeyboard()
         guard let app = ppt else { terminate(); return }
         guard foreground else {
-            if wasForeground { ui.hide() }
+            if wasForeground || ui.awaitingNativePlacement { ui.hide() }
             wasForeground = false
             return
         }
-        guard !working else { return }
+        if working {
+            // A native render or add-in load can open a modal sheet while an
+            // Apple event is outstanding. Leave its controls accessible.
+            if wasForeground, PowerPointWindow.visible(for:app,attachedTo:attachedWindowID) == nil {
+                wasForeground = false
+                ui.hide()
+            }
+            return
+        }
         checkMarkers()
         if working || liveStatus == .showing || (current >= 0 && bridge.hasMarker("insert-show")) { return }
         let previous = nativeWindow
         nativeWindow = PowerPointWindow.visible(for:app,attachedTo:attachedWindowID)
+        if ui.canSuspendForDrawingPicker, let id=attachedWindowID, drawingScopeMatches(bridge.nativeSteps()),
+           (nativeWindow == nil || ui.drawingPickerSuspended), PowerPointWindow.drawingPicker(for:app,attachedTo:id) {
+            ui.suspendForDrawingPicker(); wasForeground=false; return
+        }
         guard let window = nativeWindow else {
-            if wasForeground { ui.hide() }
+            if wasForeground || ui.drawingPickerSuspended { ui.hide() }
             wasForeground = false
             return
+        }
+        if ui.drawingPickerSuspended {
+            if drawingScopeMatches(bridge.nativeSteps()), drawScope?.window==window.id { ui.resumeDrawingAfterPicker() }
+            else { ui.setNativeDrawingToolActive(false) }
+            wasForeground = false
         }
         if let oldID = attachedWindowID, oldID != window.id {
             attachedWindowID = window.id
@@ -975,30 +1518,40 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     // event when the text first changes. Probe the armed text range once per
     // burst, using only system-wide event age/count, never key codes or text.
     private func inspectNativeCaret(bridge:PowerPointBridge,app:NSRunningApplication,window:PowerPointWindow) {
-        guard !checkingText, current >= 0, !nativeEditing, let key = geometry?.key,
-              NSEvent.pressedMouseButtons == 0, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
-              bridge.hasMarker("insert-native-caret") else { return }
+        guard !checkingText, !ui.awaitingNativePlacement, current >= 0, let key = geometry?.key,
+              NSEvent.pressedMouseButtons == 0, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+            else { return }
+        let editingText = bridge.nativeEdit == .text
+        guard editingText || bridge.hasMarker("insert-native-caret") else { return }
         let source = CGEventSourceStateID.combinedSessionState
         let age = CGEventSource.secondsSinceLastEventType(source,eventType:.keyDown)
         let count = CGEventSource.counterForEventType(source,eventType:.keyDown)
-        guard caretActivity.claim(armed:!bridge.hasMarker("insert-native-edit"),keyAge:age,eventCount:count) else { return }
+        let clickAge = editingText ? CGEventSource.secondsSinceLastEventType(source,eventType:.leftMouseUp) : .infinity
+        let clicks = CGEventSource.counterForEventType(source,eventType:.leftMouseUp)
+        // After a missed native selection event, Escape or a click can leave a
+        // stale text marker. Check again after the gesture, including new text boxes.
+        guard (!editingText || min(age,clickAge) > 0.25),
+              caretActivity.claim(armed:true,keyAge:age,eventCount:count,clickAge:clickAge,clickCount:clicks,editingText:editingText) else { return }
         let ticket = request
         checkingText = true
         operations.async {
             let stillCurrent = DispatchQueue.main.sync {
-                self.request == ticket && !self.closing && !self.working && !self.nativeEditing &&
+                self.request == ticket && !self.closing && !self.working &&
                 self.current >= 0 && self.geometry?.key == key && NSEvent.pressedMouseButtons == 0 &&
                 NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier &&
                 PowerPointWindow.visible(for:app,attachedTo:window.id)?.id == window.id
             }
-            if stillCurrent, bridge.hasMarker("insert-native-caret"), !bridge.hasMarker("insert-native-edit"),
-               !bridge.hasMarker("insert-navigated"), !bridge.hasMarker("insert-show") {
+            var checked = false
+            if stillCurrent, (bridge.hasMarker("insert-native-caret") || bridge.nativeEdit == .text),
+               !bridge.watchEnded(on:key), !bridge.hasMarker("insert-show") {
                 // Deselecting the range also compares the final text if PowerPoint
                 // was busy and could not service the optional first-change probe.
-                try? bridge.checkNativeText()
+                checked = (try? bridge.checkNativeText()) == true
             }
+            let completed = checked
             DispatchQueue.main.async {
                 self.checkingText = false
+                if !completed { self.caretActivity.retry() }
                 self.checkMarkers()
             }
         }
@@ -1008,7 +1561,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     // Wait for a quiet foreground editor, even if a native edit already settled.
     private func mayRestore(in window:PowerPointWindow,app:NSRunningApplication) -> Bool {
         let source = CGEventSourceStateID.combinedSessionState
-        return foreground && !ui.hasStateDrag && !app.isTerminated && NSEvent.pressedMouseButtons == 0 &&
+        return foreground && !ui.hasStateDrag && !ui.awaitingNativePlacement && !app.isTerminated && NSEvent.pressedMouseButtons == 0 &&
             CGEventSource.secondsSinceLastEventType(source,eventType:.keyDown) > 0.6 &&
             CGEventSource.secondsSinceLastEventType(source,eventType:.leftMouseUp) > 0.4 &&
             PowerPointWindow.visible(for:app,attachedTo:window.id) == window
@@ -1025,7 +1578,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 guard DispatchQueue.main.sync(execute:{
                     self.request == ticket && !self.closing && self.current >= 0 &&
                     self.geometry?.key == key && self.mayRestore(in:window,app:app)
-                }), bridge.nativeEdit != .text, !bridge.hasMarker("insert-navigated"),
+                }), bridge.nativeEdit != .text, !bridge.watchEnded(on:key),
                     !bridge.hasMarker("insert-show") else { return nil }
                 if layoutOnly, let previousScene, let previousSteps {
                     guard let geometry = try bridge.geometry(), geometry.key == key,
@@ -1059,17 +1612,25 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     // including invisible shapes and click markers. TLRestorePreview rechecks the
     // watched slide and reconciles insertion before exporting a frame.
     private func inspectNativeCounts(bridge:PowerPointBridge,pid:pid_t,windowID:Int) {
-        guard !inspecting, Date() >= nextCount, case .editing(let steps) = liveStatus,
+        guard !inspecting, !ui.awaitingNativePlacement, Date() >= nextCount, case .editing(let steps) = liveStatus,
               NSEvent.pressedMouseButtons == 0 else { return }
         let ticket = request
         let expectedShapes = current >= 0 && !nativeEditing && !previewUpdate.needsArtwork &&
             geometry?.key == steps.key ? geometry?.shapeCount : nil
+        // Zoom, the thumbnail splitter, and opening the native Animation Pane
+        // move the slide without resizing its document window. Recheck geometry
+        // once after pointer activity in an idle editor; do not export artwork.
+        let input = Self.geometryEventCounts()
+        let checkGeometry = current >= 0 && !nativeEditing && !previewUpdate.needed &&
+            geometryInput.map { $0 != input } == true && nativeWindow.map { window in
+                ppt.map { mayRestore(in:window,app:$0) } ?? false
+            } == true
         inspecting = true
         nextCount = Date().addingTimeInterval(0.75)
         operations.async {
             func sameEditor() -> Bool {
                 self.request == ticket && !self.working && !self.closing &&
-                    !self.ui.hasStateDrag &&
+                    !self.ui.hasStateDrag && !self.ui.awaitingNativePlacement &&
                     self.liveStatus == .editing(steps) && self.nativeWindow?.id == windowID &&
                     NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
             }
@@ -1078,6 +1639,24 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 let pending = bridge.hasMarker("metadata-pending")
                 let observed = pending ? steps.effects : try PowerPointCall.count(.effects,processIdentifier:pid)
                 let shapes = expectedShapes.flatMap { _ in try? PowerPointCall.count(.shapes,processIdentifier:pid) }
+                if checkGeometry, DispatchQueue.main.sync(execute:{
+                    guard sameEditor(), !self.nativeEditing, let window = self.nativeWindow, let app = self.ppt else { return false }
+                    return self.mayRestore(in:window,app:app) && Self.geometryEventCounts() == input
+                }), let updated = try? bridge.geometry(), updated.key == steps.key {
+                    DispatchQueue.main.sync {
+                        guard sameEditor(), !self.nativeEditing, !self.ui.awaitingNativePlacement,
+                              Self.geometryEventCounts() == input else { return }
+                        self.geometryInput = input
+                        if self.geometry?.paper != updated.paper || self.geometry?.window != updated.window {
+                            if let prior = self.geometry?.shapeCount, let observed = updated.shapeCount, prior != observed {
+                                self.previewUpdate.invalidate()
+                            }
+                            self.geometry = updated
+                            self.previewWindow = self.nativeWindow
+                            self.display()
+                        }
+                    }
+                }
                 // A native event may already have written the new count, or the user
                 // may have navigated away before the Apple event returned.
                 guard bridge.nativeSteps() == .editing(steps) else { return }
@@ -1119,7 +1698,8 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     }
 
     private func display() {
-        guard foreground, liveStatus != .showing, let window = nativeWindow else { ui.hide(); return }
+        guard foreground, liveStatus != .showing else { ui.hide(); return }
+        guard let window = nativeWindow else { if !ui.drawingPickerSuspended { ui.hide() }; return }
         if current < 0 {
             ui.present(scene:outline ?? scene ?? initialMaster,state:-1,slideFrame:.zero,windowFrame:window.frame)
         } else if let scene, let geometry {
@@ -1137,10 +1717,19 @@ final class TimelineController: NSObject, NSApplicationDelegate {
             pendingNotice = nil
             ui.showNotice(text)
         }
+        runDrawingProbe()
+    }
+
+    private static func geometryEventCounts() -> (clicks:UInt32,scrolls:UInt32) {
+        let source = CGEventSourceStateID.combinedSessionState
+        return (CGEventSource.counterForEventType(source,eventType:.leftMouseUp),
+                CGEventSource.counterForEventType(source,eventType:.scrollWheel))
     }
 
     private func changeState(_ target:Int) {
         guard !closing else { return }
+        ui.setNativeDrawingToolActive(false)
+        recoveredLostWatch = false
         if target < 0 { enterMaster(); return }
         if working { queuedState = target; return }
         if current != target || nativeEditing || previewUpdate.needed { frameAction(.select(target)) }
@@ -1164,19 +1753,94 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         frameAction(.move(state,item,target))
     }
 
-    private func selectObject(state:Int,item:TimelineItem?) {
+    private func invalidateDeleteKey() {
+        deleteTicket = UUID()
+        deleteTap.disarm()
+    }
+
+    private func offerDeleteSettings() {
+        ui.onOpenDeleteSettings = {
+            if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    private func selectObject(state:Int,item:TimelineItem?,explicitNative:Bool = false) {
+        invalidateDeleteKey()
         guard !working, !closing, !nativeEditing, current == state, renderedState == state,
               let scene, let bridge else { return }
+        // Using a palette menu can leave this accessory frontmost. Return
+        // keyboard focus to the editor with the object selected by native ID.
+        if NSApp.isActive, foreground {
+            NSApp.deactivate()
+            _ = ppt?.activate(options:[])
+        }
         let ticket = request
+        let selection = deleteTicket
+        var protect = !explicitNative
+        if !explicitNative, state > 0, let item, item.movable, let window = attachedWindowID, let app = ppt {
+            let ax = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(ax,0.05)
+            let valid = { [weak self] in
+                guard let self else { return false }
+                return self.deleteTicket == selection && self.request == ticket && !self.closing && !self.working &&
+                    !self.nativeEditing && self.current == state && self.renderedState == state &&
+                    self.scene?.token == scene.token && self.ui.keyboardDeleteTarget?.key == item.key &&
+                    self.attachedWindowID == window && self.liveStatus != .showing && NSEvent.pressedMouseButtons == 0 &&
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+            }
+            let attached = deleteTap.arm(pid:app.processIdentifier,valid:{
+                valid() && !bridge.hasMarker("insert-native-caret") && bridge.nativeEdit != .text && !nativeTextFieldHasFocus(ax) &&
+                    PowerPointWindow.visible(for:app,attachedTo:window)?.id == window
+            },choose:{ [weak self] in
+                guard let self, valid() else { return }
+                // The key pair has been consumed. Confirm the actual native shape,
+                // never a text caret or a different pane, before opening the picker.
+                self.operations.async {
+                    let selected = DispatchQueue.main.sync(execute:valid) && bridge.nativeShapeIsSelected(item.key)
+                    DispatchQueue.main.async {
+                        guard valid() else { return }
+                        if selected {
+                            self.ui.requestKeyboardDelete(state:state,item:item)
+                            if valid() { self.selectObject(state:state,item:item) }
+                        }
+                        else {
+                            self.ui.invalidateKeyboardDeleteSelection()
+                            self.ui.showNotice("PowerPoint’s selection changed. Click the object in the timeline again.")
+                        }
+                    }
+                }
+            },invalidate:{ [weak self] in
+                if self?.deleteTicket == selection { self?.ui.invalidateKeyboardDeleteSelection() }
+            })
+            protect = !attached
+            if attached { ui.onOpenDeleteSettings = nil }
+            else {
+                offerDeleteSettings()
+                if !explainedDeleteAccess {
+                    explainedDeleteAccess = true
+                    ui.showNotice("Right-click the object and choose Delete Here. To use the Delete key, open Accessibility Settings from the gear menu.")
+                }
+            }
+        }
+        let onlyInTimeline = protect
         operations.async {
             guard DispatchQueue.main.sync(execute:{
-                self.request == ticket && !self.working && !self.closing && !self.nativeEditing &&
+                self.deleteTicket == selection && self.request == ticket && !self.working && !self.closing && !self.nativeEditing &&
                 self.current == state && self.scene?.token == scene.token && self.foreground
             }) else { return }
-            do { try bridge.selectObject(scene:scene,state:state,item:item) }
+            do {
+                if onlyInTimeline {
+                    guard bridge.protectStateSelection() else {
+                        throw HostError("PowerPoint still has keyboard focus. Use Delete Here to remove the object at this click.")
+                    }
+                } else { try bridge.selectObject(scene:scene,state:state,item:item) }
+            }
             catch {
                 DispatchQueue.main.async {
-                    guard self.request == ticket, !self.closing else { return }
+                    guard self.deleteTicket == selection, self.request == ticket, !self.closing else { return }
+                    self.invalidateDeleteKey()
                     self.ui.showNotice(self.readable(error))
                 }
             }
@@ -1185,7 +1849,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
 
     private func author(state:Int,item:TimelineItem,kind:String,preset:Int) {
         guard current == state, renderedState == state, state >= 0, !nativeEditing,
-              kind != "hide" || state > 0 else { return }
+              !kind.hasPrefix("hide") || state > 0 else { return }
         frameAction(.author(state,item,kind,preset))
     }
 
@@ -1268,7 +1932,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                     try bridge.author(scene:oldScene,state:state,item:item,kind:kind,preset:preset)
                     guard requested() else { return nil }
                     resultScene = try bridge.scene()
-                    target = kind == "hide" ? state : state + 1
+                    target = kind.hasPrefix("hide") ? state : state + 1
                     cached = false
                 }
                 guard requested() else { return nil }
@@ -1282,21 +1946,15 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 }
                 guard requested() else { return nil }
                 do {
-                    try bridge.beginInsertion(scene:resultScene,state:target,entrance:defaults.entrance)
+                    return try bridge.armedFrame(scene:resultScene,state:target,entrance:defaults.entrance,geometry:geo)
                 } catch {
                     guard cached, !bridge.watching, requested(),
                           let latest = try bridge.geometry(), latest.key == whereNow.key else { throw error }
                     resultScene = try bridge.scene()
                     guard requested(), let fresh = try bridge.geometry(), fresh.key == whereNow.key else { return nil }
                     target = min(target,resultScene.states.count - 1)
-                    try bridge.beginInsertion(scene:resultScene,state:target,entrance:defaults.entrance)
-                    geo = fresh
+                    return try bridge.armedFrame(scene:resultScene,state:target,entrance:defaults.entrance,geometry:fresh)
                 }
-                let metadata: NativeSteps?
-                if case .editing(let steps) = bridge.nativeSteps(), steps.key == geo.key,
-                   steps.lastClick == resultScene.states.count-1, steps.watchedClick == target { metadata = steps }
-                else { metadata = nil }
-                return ReadyFrame(scene:resultScene,geometry:geo,state:target,steps:metadata)
             }
             var recovered:ReadyFrame?
             if case .failure(let error) = result, wasNumbered, requested(),
@@ -1311,15 +1969,21 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                         throw HostError("The active slide changed.")
                     }
                     let target = min(originalState, restored.states.count - 1)
-                    try bridge.beginInsertion(scene:restored,state:target,entrance:defaults.entrance)
-                    if case .editing(let steps) = bridge.nativeSteps(), steps.key == fresh.key,
-                       steps.watchedClick == target, steps.lastClick == restored.states.count-1 {
-                        recovered = ReadyFrame(scene:restored,geometry:fresh,state:target,steps:steps)
-                        notice = self.readable(error)
-                    }
+                    recovered = try bridge.armedFrame(scene:restored,state:target,entrance:defaults.entrance,geometry:fresh)
+                    notice = self.readable(error)
                 } catch { /* The normal failure path can fall back to the active Master. */ }
             }
             let recoveredFrame = recovered
+            let completed: ReadyFrame?
+            if case .success(let frame) = result { completed = frame } else { completed = recoveredFrame }
+            let removed: Bool
+            if case .author(_,_,let kind,_) = action { removed = kind.hasPrefix("hide") } else { removed = false }
+            // Establish a neutral slide-pane selection before exposing a numbered
+            // preview without a keyboard grant, or after deleting its selected item.
+            if let completed, requested(), bridge.nativeEdit != .text,
+               (completed.state == 0 || removed || !AXIsProcessTrusted()), !bridge.protectStateSelection() {
+                notice = "Use the object's Delete Here command. PowerPoint could not confirm an empty slide-canvas selection."
+            }
             let needsSettle = bridge.watching
             DispatchQueue.main.async {
                 guard self.request == ticket, !self.closing else { return }
@@ -1334,7 +1998,13 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 switch result {
                 case .success(.some(let frame)):
                     self.accept(frame,bridge:bridge)
-                    if case .move = action { self.ui.resolveStateDrag() }
+                    if case .move(let state,let item,_) = action {
+                        self.ui.resolveStateDrag()
+                        self.ui.confirmMovedDeleteTarget(state:state,key:item.key)
+                        if let selected=self.ui.keyboardDeleteTarget, selected.key == item.key {
+                            self.selectObject(state:state,item:selected)
+                        }
+                    }
                 case .success(.none):
                     if case .move = action {
                         self.ui.resolveStateDrag()
@@ -1367,7 +2037,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         scene = frame.scene
         geometry = frame.geometry
         renderedSteps = frame.steps
-        liveStatus = frame.steps.map(NativeStepStatus.editing)
+        liveStatus = .editing(frame.steps)
         outline = nil
         current = frame.state
         renderedState = frame.state
@@ -1375,6 +2045,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         nativeEditing = bridge.nativeEdit == .text
         nativeWindow = ppt.flatMap { PowerPointWindow.visible(for:$0,attachedTo:attachedWindowID) }
         previewWindow = nativeWindow
+        geometryInput = Self.geometryEventCounts()
         attachedWindowID = nativeWindow?.id ?? attachedWindowID
         wasForeground = foreground && nativeWindow != nil
         checkMarkers()
@@ -1389,27 +2060,31 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         let settle = settleInsertion || current >= 0 || working
         let ticket = UUID()
         request = ticket
-        let previousState = current, previousScene = scene, previousGeometry = geometry
         queuedState = nil
-        current = -1
-        nativeEditing = false
-        previewUpdate = PreviewUpdate()
-        previewWindow = nil
-        if clearScene {
-            scene = nil
-            geometry = nil
-            renderedSteps = nil
-            outline = nil
-            liveStatus = nil
+        func presentMaster() {
+            current = -1
+            nativeEditing = false
+            previewUpdate = PreviewUpdate()
+            previewWindow = nil
+            if clearScene {
+                scene = nil
+                geometry = nil
+                renderedSteps = nil
+                outline = nil
+                liveStatus = nil
+            }
+            if focus, NSApp.isActive, foreground {
+                NSApp.deactivate()
+                _ = ppt?.activate(options:[])
+            }
+            if let app = ppt { nativeWindow = PowerPointWindow.visible(for:app,attachedTo:attachedWindowID) }
+            wasForeground = foreground && nativeWindow != nil
+            display()
         }
-        if focus, NSApp.isActive, foreground {
-            NSApp.deactivate()
-            _ = ppt?.activate(options:[])
-        }
-        if let app = ppt { nativeWindow = PowerPointWindow.visible(for:app,attachedTo:attachedWindowID) }
-        wasForeground = foreground && nativeWindow != nil
-        display()
-        guard settle, let bridge else { return }
+        guard settle, let bridge else { presentMaster(); return }
+        // Keep the numbered canvas over its source until PowerPoint confirms
+        // that subsequent native edits will no longer be assigned to its click.
+        if clearScene { presentMaster() }
         working = true
         ui.setBusy(true)
         operations.async {
@@ -1421,18 +2096,12 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 switch result {
                 case .success(let edits):
                     if let notice = edits.notice { self.pendingNotice = notice }
+                    presentMaster()
                 case .failure(let error):
-                    // Keep the old armed destination visible when PowerPoint is busy.
-                    // The next transition or close retries finishing the same objects.
-                    if previousState >= 0, let previousScene {
-                        self.current = previousState
-                        self.scene = previousScene
-                        self.geometry = previousGeometry
-                        self.nativeEditing = true
-                    }
+                    self.nativeEditing = self.current >= 0 && bridge.nativeEdit == .text
                     self.pendingNotice = self.readable(error)
+                    self.display()
                 }
-                self.display()
                 self.selectQueuedState()
             }
         }
@@ -1467,7 +2136,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 case .failure(let error):
                     self.working = false
                     self.ui.setBusy(false)
-                    self.nativeEditing = true
+                    self.nativeEditing = self.current >= 0 && bridge.nativeEdit == .text
                     self.pendingNotice = self.readable(error)
                     self.display()
                     if self.systemQuitRequested {
@@ -1481,6 +2150,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     private func terminate() {
         guard !closing else { return }
         closing = true
+        deleteTap.stop()
         markerObserver?.cancel()
         timer?.invalidate()
         ui.hide()
@@ -1505,6 +2175,8 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         if let ribbonMonitor { NSEvent.removeMonitor(ribbonMonitor) }
+        drawingMenuObserver = nil
+        drawingCancelTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 }
