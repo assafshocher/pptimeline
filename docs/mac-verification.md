@@ -1,5 +1,18 @@
 # Mac interaction verification
 
+## Checks in 2.7.3
+
+On a disposable three-click slide, an oval covered a fixed patch of the slide in Master and left it white at Click 1. Screen sampling started before each gesture and continued through release and the subsequent redraw.
+
+| Interaction at Click 1 | Observed in PowerPoint |
+| --- | --- |
+| Drag the oval | The patch stayed white in all 253 samples. The numbered state gained the requested endpoint. A separate drag left the native starting coordinates and Master thumbnail pixels intact. Dragging in **Start** updated both. |
+| Draw a rectangle | With the previous build the Master oval appeared in 94 of 250 samples. With 2.7.3 the patch stayed white in all 254 samples and the native shape count increased by one. |
+| Draw a text box and type | The previous build showed the Master oval in 146 of 252 samples. In the installed 2.7.3 build the patch stayed white in all 252 samples. A separate on-screen check confirmed that the typed text **Signal 837** was visible during editing and that the native text box contained those characters. |
+| Paste formatted text | PowerPoint created a native text box and the patch stayed white in all 251 samples. |
+
+With macOS Accessibility access off, physical Backspace and Forward Delete opened the scope menu for a selected object. **Cancel** kept it selected. **Only this state** removed it at Click 2 and restored it at Click 3. **This and following states** removed it at Clicks 2 and 3. At the last visible click, Delete applied immediately. All eight source shapes remained in PowerPoint. After dragging the oval at Click 2, pressing Delete immediately opened the chooser for the moved oval. With an active text caret, Backspace changed **abcd** to **abc**.
+
 ## PowerPoint checks from the 2.7 series
 
 Tested on desktop PowerPoint 16.115.2 and macOS 15.7.4. All slide edits for these checks used disposable presentations.

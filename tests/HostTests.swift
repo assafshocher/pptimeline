@@ -4,6 +4,7 @@ import Foundation
 @main struct HostTests {
     static func main() throws {
         checkScopedDeleteKeys()
+        checkLocalSelectionResponder()
         checkPreviewUpdate()
         try checkNativeTimeline()
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("slideflow-bridge-test-" + UUID().uuidString)
@@ -46,6 +47,41 @@ import Foundation
         print("PASS UTF-8 scene, layer/hit order, snapshot requirement, screen coordinates and opaque fallback.")
     }
 
+    static func checkLocalSelectionResponder() {
+        let responder = StateSelectionResponder(frame:.zero)
+        var cancelled = 0, commands:[String] = []
+        responder.onEscape = { cancelled += 1 }
+        responder.onCommand = { commands.append($0 + $1) }
+        func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], repeatKey: Bool = false) -> NSEvent {
+            NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:0,
+                windowNumber:0,context:nil,characters:chars,charactersIgnoringModifiers:chars,
+                isARepeat:repeatKey,keyCode:code)!
+        }
+        responder.keyDown(with:key(51,"\u{7f}"))
+        responder.keyDown(with:key(51,"\u{7f}",repeatKey:true))
+        responder.keyDown(with:key(117,"\u{f728}",.function))
+        responder.keyDown(with:key(51,"\u{7f}",.option))
+        responder.keyDown(with:key(53,"\u{1b}"))
+        precondition(commands == ["backspace","forwardDelete"] && cancelled == 1)
+        precondition(responder.performKeyEquivalent(with:key(117,"\u{f728}",.function)) && commands.last == "forwardDelete")
+        commands.removeAll()
+        precondition(responder.performKeyEquivalent(with:key(51,"\u{7f}",.command)))
+        for binding in [(9,"v"),(8,"c"),(7,"x"),(6,"z")] {
+            precondition(responder.performKeyEquivalent(with:key(UInt16(binding.0),binding.1,.command)))
+        }
+        responder.insertText(NSAttributedString(string:"héllo"),replacementRange:NSRange(location:NSNotFound,length:0))
+        responder.insertText("!",replacementRange:NSRange(location:NSNotFound,length:0))
+        responder.keyDown(with:key(51,"\u{7f}"))
+        responder.flushText()
+        precondition(commands == ["paste","copy","cut","undo","typehéllo"])
+        responder.keyDown(with:key(9,"",.command))
+        precondition(commands.last == "paste")
+        precondition(responder.performKeyEquivalent(with:key(8,"ב",.command)) && commands.last == "copy")
+        precondition(!responder.performKeyEquivalent(with:key(55,"",.command)))
+        precondition(responder.performKeyEquivalent(with:key(3,"f",.command)) && commands.last == "unsupported")
+        print("PASS local state keyboard responder: plain Delete, no repeats, paste, copy, scoped cut, and committed Unicode text")
+    }
+
     static func checkScopedDeleteKeys() {
         for code:Int64 in [51,117] {
             var filter = DeleteKeyFilter()
@@ -58,9 +94,14 @@ import Foundation
         }
         for modifier:CGEventFlags in [.maskShift,.maskCommand,.maskAlternate,.maskControl] {
             var filter = DeleteKeyFilter()
-            precondition(filter.route(.keyDown,code:51,flags:modifier,valid:{true}) == .cancel)
-            precondition(filter.route(.keyDown,code:51,valid:{true}) == .pass)
+            precondition(filter.route(.keyDown,code:51,flags:modifier,valid:{true}) == .suppress)
+            precondition(filter.route(.keyUp,code:51,valid:{true}) == .suppress)
+            precondition(filter.route(.keyDown,code:51,valid:{true}) == .suppress)
+            precondition(filter.route(.keyUp,code:51,valid:{true}) == .choose)
         }
+        var cut = DeleteKeyFilter()
+        precondition(cut.route(.keyDown,code:7,flags:.maskCommand,valid:{true}) == .suppress)
+        precondition(cut.route(.keyUp,code:7,valid:{true}) == .cut)
         for event in [CGEventType.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown] {
             var filter = DeleteKeyFilter()
             precondition(filter.route(event,code:9,valid:{true}) == .cancel)
@@ -186,6 +227,7 @@ import Foundation
         precondition(!update.editing && !update.needed)
         update.windowResized()
         precondition(update.canRestore && !update.needsArtwork)
+        precondition(!update.hasCompletedNativeEdit && update.remainingQuietTime(keyAge:0.3,mouseUpAge:0.2) > 0)
         update.observe(edit:.text,settled:false)
         update.invalidate() // A native animation revision arrives during a text edit.
         update.windowResized()
@@ -208,6 +250,8 @@ import Foundation
         update = PreviewUpdate()
         update.observe(edit:.placedShapes,settled:false)
         precondition(update.canRestore && update.needsArtwork && !update.editing)
+        precondition(update.hasCompletedNativeEdit && update.remainingQuietTime(keyAge:0.3,mouseUpAge:0.2) == 0)
+        precondition(update.remainingQuietTime(keyAge:0.01,mouseUpAge:0.01) > 0)
         update.observe(edit:.text,settled:false)  // A new text box acquired its caret.
         precondition(update.editing && !update.canRestore)
         update.observe(edit:.placedShapes,settled:false)

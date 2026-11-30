@@ -18,6 +18,9 @@ Private mInsertSignalled As Boolean
 Private mNewShapeSelected As Boolean
 Private mNativeText As Collection
 Private mCaretShape As Shape
+Private mKeyboardTextShape As Shape
+Private mKeyboardTextValue As String
+Private mCaretBounds As String
 Private mCaretOriginal As String
 Private mNativeCaretFlag As Boolean
 Private mInsertStateRequest As String
@@ -426,7 +429,9 @@ Private Sub RenderScene(ByVal dir As String, ByRef scene As String)
         h = 1500
         w = CLng(h * scratch.PageSetup.SlideWidth / scratch.PageSetup.SlideHeight)
     End If
-    source.Export dir & "master.png", "PNG", w, h
+    ' Render the complete slide from its windowless copy, before changing
+    ' visibility for the numbered frames. A numbered drag changes only paths.
+    If Not reuse Or Len(VBA.Dir$(dir & "master.png")) = 0 Then page.Export dir & "master.png", "PNG", w, h
     For j = page.TimeLine.MainSequence.Count To 1 Step -1
         page.TimeLine.MainSequence(j).Delete
     Next j
@@ -599,7 +604,9 @@ Public Function TLCommit(ByVal folder As String) As Long
     UTF8Text dir & "status.txt", reply
     If reply = "OK" Then
         fields = Split(args, vbTab)
-        mCanReuse = (mArtFolder = dir And mArtToken = fields(0))
+        ' Start changes the native layout, so the saved artwork and Master
+        ' thumbnail both need fresh source geometry.
+        mCanReuse = (CLng(fields(1)) > 0 And mArtFolder = dir And mArtToken = fields(0))
         TLCommit = 1
     End If
     Call RefreshLiveSteps
@@ -689,6 +696,106 @@ Public Function TLFocusStateCanvas(ByVal folder As String) As Long
 Finished:
 End Function
 
+' The first non-Delete input on the local state responder uses Office's own
+' editing command. Revalidate the exact projected object before touching it.
+Public Function TLStateKeyboardCommand(ByVal folder As String, ByVal token As String, ByVal clickIndex As String, ByVal shapeID As String, ByVal command As String, ByVal value As String) As Long
+    Dim dir As String, shp As Shape, target As TextRange, shapes As ShapeRange
+    On Error GoTo Failed
+    dir = SessionPath(folder)
+    If dir <> mInsertFolder Or Not OnWatchedSlide() Then Err.Raise 5, , "The active slide changed."
+    If Len(clickIndex) = 0 Or clickIndex Like "*[!0-9]*" Or Len(shapeID) = 0 Or shapeID Like "*[!0-9]*" Then Err.Raise 5
+    If command = "appendText" Or command = "backspace" Or command = "forwardDelete" Then
+        ' The original stamp includes the old text. Certify the continuation
+        ' with the exact object and text last written in this insertion watch.
+        Set shp = mKeyboardTextShape
+        If shp Is Nothing Then Err.Raise 5, , "The native text session ended."
+        If shp.Id <> CLng(shapeID) Then Err.Raise 5, , "The selected text box changed."
+        If StrComp(shp.TextFrame.TextRange.Text, mKeyboardTextValue, vbBinaryCompare) <> 0 Then Err.Raise 5, , "The text changed in PowerPoint."
+        If ActiveWindow.Selection.Type = ppSelectionText Then
+            Dim selected As Shape
+            Set selected = TextShape(ActiveWindow.Selection)
+            If selected Is Nothing Then Err.Raise 5
+            If selected.Id <> shp.Id Then Err.Raise 5, , "The native text selection changed."
+        ElseIf ActiveWindow.Selection.Type = ppSelectionShapes Then
+            If ActiveWindow.Selection.ShapeRange.Count <> 1 Then Err.Raise 5
+            If ActiveWindow.Selection.ShapeRange(1).Id <> shp.Id Then Err.Raise 5, , "The native selection moved to another shape."
+        Else
+            Err.Raise 5, , "The native selection changed."
+        End If
+        Set target = shp.TextFrame.TextRange
+        If command = "appendText" Then
+            target.InsertAfter value
+        ElseIf command = "backspace" And target.Length > 0 Then
+            Dim last As TextRange, unit As Long
+            Set last = target.Characters(target.Length, 1)
+            If Len(last.Text) = 1 And target.Length > 1 Then
+                unit = AscW(last.Text) And &HFFFF&
+                If unit >= &HDC00& And unit <= &HDFFF& Then Set last = target.Characters(target.Length - 1, 2)
+            End If
+            last.Delete
+        End If
+        ' During this short handoff the text insertion point is at the end,
+        ' so forward Delete cannot remove a character.
+        TLStateKeyboardCommand = KeyboardTextCaret(shp)
+        Exit Function
+    End If
+    If command = "type" Or command = "editText" Then
+        Set mKeyboardTextShape = Nothing
+        mKeyboardTextValue = ""
+    End If
+    TLSelectVisible mInsertTicket, token, CLng(clickIndex), CLng(shapeID)
+    Set shp = ActiveWindow.Selection.ShapeRange(1)
+    Select Case command
+        Case "paste"
+            ActiveWindow.Selection.Unselect
+            Set shapes = ActiveWindow.View.Slide.Shapes.Paste
+            shapes.Select
+        Case "copy"
+            shp.Copy
+            If TLFocusStateCanvas(folder) <> 1 Then Err.Raise 5
+        Case "save"
+            ActivePresentation.Save
+            If TLFocusStateCanvas(folder) <> 1 Then Err.Raise 5
+        Case "undo"
+            Application.CommandBars.ExecuteMso "Undo"
+        Case "redo"
+            Application.CommandBars.ExecuteMso "Redo"
+        Case "selectAll"
+            ActiveWindow.View.Slide.Shapes.SelectAll
+        Case "duplicate"
+            Set shapes = shp.Duplicate
+            shapes.Select
+        Case "editText", "type"
+            If shp.HasTextFrame <> msoTrue Then Err.Raise 5, , "This object has no editable text."
+            Set target = shp.TextFrame.TextRange
+            If command = "type" Then target.Text = value
+            TLStateKeyboardCommand = KeyboardTextCaret(shp)
+            Exit Function
+        Case Else
+            Err.Raise 5, , "Unknown state keyboard command."
+    End Select
+    TLStateKeyboardCommand = 1
+    Exit Function
+Failed:
+    RecordError dir, Err.Description
+End Function
+
+Private Function KeyboardTextCaret(ByVal shp As Shape) As Long
+    Set mKeyboardTextShape = shp
+    mKeyboardTextValue = shp.TextFrame.TextRange.Text
+    ' Some Mac builds update the text before they switch selection type.
+    ' The write succeeded even if the native caret is not ready yet.
+    KeyboardTextCaret = 2
+    On Error Resume Next
+    With shp.TextFrame.TextRange
+        .Characters(.Length + 1, 0).Select
+    End With
+    If ActiveWindow.Selection.Type = ppSelectionText Then
+        TrackNativeSelection ActiveWindow.Selection
+        KeyboardTextCaret = 1
+    End If
+End Function
+
 ' Check the native selection after a projected Delete keystroke was consumed.
 ' A changed caret, pane, window or selected object leaves the slide untouched.
 Public Function TLIsStateShapeSelected(ByVal folder As String, ByVal shapeID As String) As Long
@@ -721,7 +828,11 @@ Private Sub ReleaseInsertion()
         DeleteFile mInsertFolder & "insert-native-edit"
         DeleteFile mInsertFolder & "insert-native-settled"
         DeleteFile mInsertFolder & "insert-native-caret"
+        DeleteFile mInsertFolder & "insert-caret-bounds"
     End If
+    mCaretBounds = ""
+    Set mKeyboardTextShape = Nothing
+    mKeyboardTextValue = ""
     Set mInsertDoc = Nothing
     Set mInsertWindow = Nothing
     If Len(mInsertTicket) > 0 Then TLInsertEnd mInsertTicket
@@ -785,6 +896,8 @@ Public Function TLBeginInsert(ByVal folder As String) As Long
     Set mInsertWindow = ActiveWindow
     mInsertPage = page.SlideID
     CaptureNativeText page
+    mCaretBounds = ""
+    DeleteFile dir & "insert-caret-bounds"
     DeleteFile dir & "insert-navigated"
     DeleteFile dir & "insert-native-edit"
     DeleteFile dir & "insert-native-settled"
@@ -940,6 +1053,49 @@ Private Sub SignalNativeSettled()
     mInsertSignalled = False
     mNewShapeSelected = False
     mCanReuse = False
+End Sub
+
+' Publish the bounds of the live native text, in slide coordinates. Only this
+' small part of the native slide needs to show through the current state.
+#If Mac Then
+Private Function NativeTextBounds(ByVal shp As Shape) As String
+    Dim tr As TextRange, x As Double, y As Double, w As Double, h As Double
+    If shp Is Nothing Then Exit Function
+    On Error GoTo EmptyRange
+    Set tr = shp.TextFrame.TextRange
+    x = tr.BoundLeft: y = tr.BoundTop
+    w = tr.BoundWidth: h = tr.BoundHeight
+    If h > 0 Then GoTo HaveBounds
+EmptyRange:
+    ' Office can omit bounds until an empty text box has its first glyph.
+    ' A narrow caret aperture also avoids exposing unrelated Master artwork.
+    On Error Resume Next
+    Err.Clear
+    x = shp.Left + shp.TextFrame.MarginLeft: y = shp.Top + shp.TextFrame.MarginTop
+    If Err.Number <> 0 Then Exit Function
+    w = 2: h = shp.TextFrame.TextRange.Font.Size
+HaveBounds:
+    If h < 1 Then h = 12
+    If w < 2 Then w = 2
+    NativeTextBounds = Num(x) & vbTab & Num(y) & vbTab & Num(w) & vbTab & Num(h)
+End Function
+#End If
+
+Private Sub PublishCaretBounds(ByVal shp As Shape)
+#If Mac Then
+    Dim bounds As String, nextBounds As String
+    On Error GoTo Finished
+    bounds = NativeTextBounds(shp)
+    If Len(bounds) > 0 Then nextBounds = CleanField(mInsertDoc.FullName) & vbTab & CStr(mInsertPage) & vbTab & bounds
+    If nextBounds = mCaretBounds Then Exit Sub
+    If Len(nextBounds) > 0 Then
+        UTF8Text mInsertFolder & "insert-caret-bounds", nextBounds
+    Else
+        DeleteFile mInsertFolder & "insert-caret-bounds"
+    End If
+    mCaretBounds = nextBounds
+Finished:
+#End If
 End Sub
 
 Private Sub MarkNativeCaret(ByVal watching As Boolean)
@@ -1128,6 +1284,7 @@ Private Sub TrackNativeSelection(ByVal sel As Selection)
         mInsertChanged = True
         mCanReuse = False
     End If
+    PublishCaretBounds caret
     If editing Then
         SignalNativeEdit (kind = ppSelectionShapes)
     ElseIf mInsertSignalled Or changedOnLeaving Then

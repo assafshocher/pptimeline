@@ -209,7 +209,7 @@ import AppKit
         try perform(ui.toolsMenu(),"Draw with PowerPoint’s Insert Tool")
         try require(canvas.ignoresMouseEvents,"Place did not arm native tool placement")
         ui.showNativeEditing()
-        try require(canvas.ignoresMouseEvents && !canvas.isVisible,"Native edit retained the pointer")
+        try require(canvas.ignoresMouseEvents && canvas.isVisible,"Native edit retained the pointer or exposed Master")
         for tool in ["Use compact scrubber","Shrink to corner","Expand filmstrip"] {
             try press(tool)
             try require(bar.contentView?.subviews.compactMap { $0 as? NSButton }.contains(where:{ $0.toolTip == "Timeline tools and animation defaults" }) == true,"Missing defaults in a palette size")
@@ -286,6 +286,44 @@ import AppKit
         try require(ui.keyboardDeleteTarget == nil && clearedNative == 1,"An indirect selection left its previous native object exposed")
         show(0); try clickFront()
         try require(ui.keyboardDeleteTarget == nil,"Start intercepted a native Delete")
+        // An individual shape export can show its source appearance even when
+        // the numbered frame already shows the settled result of an animation.
+        // A drag must never replace unrelated parts of the frame with those sprites.
+        let originalSprite = NSImage(size:size,flipped:false) { r in NSColor.systemBlue.setFill(); r.fill(); return true }
+        let settledSprite = NSImage(size:size,flipped:false) { r in NSColor.systemRed.setFill(); r.fill(); return true }
+        let changedColor = TimelineItem(key:"18",name:"Color change",rect:NSRect(x:14,y:10,width:56,height:50),
+                                        movable:true,image:originalSprite)
+        let movable = TimelineItem(key:front.key,name:front.name,rect:front.rect,movable:true,image:settledSprite)
+        let settledFrame = NSImage(size:size,flipped:false) { r in
+            NSColor.white.setFill(); r.fill(); NSColor.systemRed.setFill()
+            for shape in [changedColor,movable] {
+                NSRect(x:shape.rect.minX,y:size.height-shape.rect.maxY,width:shape.rect.width,height:shape.rect.height).fill()
+            }
+            return true
+        }
+        let settled = TimelineState(index:4,title:"Click 4",image:settledFrame,items:[changedColor,movable])
+        ui.present(scene:TimelineScene(token:"settled",size:size,master:originalSprite,states:[settled],
+                                       background:.white,backgroundImage:white),state:4,slideFrame:paper,windowFrame:host)
+        let unchanged = CGPoint(x:20,y:14)
+        try require(try red(at:unchanged),"The settled color was missing before the drag")
+        try send(.leftMouseDown,CGPoint(x:65,y:50))
+        try send(.leftMouseDragged,CGPoint(x:190,y:60))
+        try require(try red(at:unchanged) && red(at:destination) && !red(at:CGPoint(x:65,y:50)),
+                    "Dragging with complete sprites flashed a source appearance over the settled state")
+        try send(.leftMouseUp,CGPoint(x:190,y:60))
+        ui.setBusy(true)
+        try require(try red(at:unchanged) && red(at:destination),"Native commit replaced the displayed drop or numbered artwork")
+        ui.setBusy(false)
+        ui.resolveStateDrag()
+
+        try send(.leftMouseDown,unchanged)
+        let coloredDestination = CGPoint(x:235,y:102)
+        try send(.leftMouseDragged,coloredDestination)
+        try require(try red(at:coloredDestination) && !red(at:unchanged),
+                    "The moved shape reverted to its original blue fill on pointer-down")
+        try send(.leftMouseUp,coloredDestination)
+        ui.resolveStateDrag()
+
         show(6); try clickFront(); ui.hide()
         try require(ui.keyboardDeleteTarget == nil,"A hidden editor intercepted Delete")
         if let scopeFailure { throw scopeFailure }

@@ -64,6 +64,14 @@ struct InsertionUI {
 
         preview()
         guard let canvas = overlays.first(where:{$0.isVisible}), let view = canvas.contentView else { throw HostError("Missing protected state canvas") }
+        func paintedNative() -> Bool { bar.isVisible && canvas.isVisible && canvas.ignoresMouseEvents && grips().isEmpty }
+        func pixel(_ x:CGFloat,_ y:CGFloat) throws -> NSColor {
+            guard let rep=view.bitmapImageRepForCachingDisplay(in:view.bounds) else { throw HostError("Cannot capture state artwork") }
+            view.cacheDisplay(in:view.bounds,to:rep)
+            guard let c=rep.colorAt(x:Int(x*CGFloat(rep.pixelsWide)),y:Int(y*CGFloat(rep.pixelsHigh)))?.usingColorSpace(.deviceRGB)
+                else { throw HostError("Cannot sample state artwork") }
+            return c
+        }
         func event(_ type:NSEvent.EventType,_ point:CGPoint) throws {
             guard let e = NSEvent.mouseEvent(with:type,location:view.convert(point,to:nil),modifierFlags:[],timestamp:0,
                 windowNumber:canvas.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) else { throw HostError("Missing local event") }
@@ -105,7 +113,10 @@ struct InsertionUI {
         ui.setNativeDrawingToolActive(true)
         try expect(canvas.ignoresMouseEvents,"An explicitly armed native drawing tool could not place a shape")
         ui.nativePlacementMouseDown(at:CGPoint(x:paper.midX,y:paper.midY),confirmed:true)
-        try expect(!canvas.isVisible,"The timeline image covered PowerPoint's native placement outline")
+        try expect(paintedNative(),"Starting native placement exposed the Master slide or intercepted native drawing")
+        ui.nativePlacementMoved(to:CGPoint(x:paper.midX+50,y:paper.midY-35))
+        let guide = try pixel(0.54,0.56)
+        try expect(guide.alphaComponent > 0.95 && guide.greenComponent < 0.99,"No painted feedback appeared during native placement (\(guide))")
         ui.setNativeDrawingToolActive(false)
         try expect(canvas.isVisible && !canvas.ignoresMouseEvents,"State remained exposed after native placement")
         ui.setNativeDrawingToolActive(true,confirmed:true)
@@ -133,6 +144,13 @@ struct InsertionUI {
         ui.nativePlacementMouseDown(at:CGPoint(x:paper.midX,y:paper.midY),confirmed:false)
         ui.observeGestureButton(true,at:1.5);ui.observeGestureButton(false,at:2);ui.observeGestureButton(false,at:2.4)
         try expect(canvas.isVisible && !canvas.ignoresMouseEvents,"Missing placement mouse-up left subsequent drags exposed")
+        ui.suspendForDrawingPicker()
+        try expect(ui.drawingPickerSuspended && canvas.isVisible && !canvas.ignoresMouseEvents && !bar.isVisible,
+                   "An ordinary unarmed Insert gallery exposed Master")
+        try gesture(startPoint,endPoint)
+        try expect(moves.count == counted,"An open Insert gallery leaked a state move")
+        ui.resumeDrawingAfterPicker()
+        try expect(bar.isVisible && !canvas.ignoresMouseEvents,"Cancelling the gallery lost the interactive state")
         // A native menu can occupy exactly the point where the state shape is.
         // Its click belongs to the menu. The protected shield remains until resume.
         ui.setNativeDrawingToolActive(true)
@@ -215,23 +233,46 @@ struct InsertionUI {
                 try expect(overlays.allSatisfy(\.isVisible) && !canvas.ignoresMouseEvents &&
                            grips().isEmpty && editStatus() == nil && requested == nil,
                            "An ordinary layout update switched away from the editable state preview")
+                ui.setNativePaperFrame(paper)
+                ui.setCaretBounds(CGRect(x:scene.size.width/2-12,y:scene.size.height/2-8,width:24,height:16))
                 ui.showNativeEditing()
                 ui.showNativeEditing()
-                try expect(exposed() && editStatus() == "PowerPoint edit · Click 2" && requested == nil,
+                let inside=try pixel(0.5,0.5), outsideCaret=try pixel(0.15,0.14)
+                try expect(inside.alphaComponent < 0.05 && outsideCaret.alphaComponent > 0.95,
+                           "Text entry did not isolate the native caret from the rest of the slide")
+                try expect(paintedNative() && editStatus() == "PowerPoint edit · Click 2" && requested == nil,
                            "A confirmed native edit did not expose the editor and identify its state")
+                let guards = app.windows.filter { $0.title == "PPTimeline finish text" && $0.isVisible }
+                let textPoint = CGPoint(x:paper.midX,y:paper.midY)
+                guard let shield = guards.first(where:{ $0.frame.contains(CGPoint(x:paper.minX+4,y:paper.minY+4)) })
+                    else { throw HostError("Outside text clicks could reach the underlying Master") }
+                try expect(guards.allSatisfy{ !$0.ignoresMouseEvents && !$0.frame.contains(textPoint) },
+                           "The live caret cannot receive native clicks")
+                func shieldEvent(_ type:NSEvent.EventType,at point:CGPoint) throws {
+                    guard let event=NSEvent.mouseEvent(with:type,location:shield.convertPoint(fromScreen:point),modifierFlags:[],
+                        timestamp:0,windowNumber:shield.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)
+                    else { throw HostError("Cannot exercise native input shield") }
+                    shield.sendEvent(event)
+                }
+                try shieldEvent(.leftMouseDown,at:CGPoint(x:paper.minX+4,y:paper.minY+4))
+                try shieldEvent(.leftMouseDragged,at:textPoint)
+                try expect(requested == nil && shield.isVisible,"Outside drag released the guard before mouse-up")
+                try shieldEvent(.leftMouseUp,at:textPoint)
+                try expect(requested == 2 && moves.count == counted,"Outside drag selected or moved a native object instead of ending typing")
+                requested = nil
                 ui.setGeometry(slideFrame:paper.offsetBy(dx:3,dy:4),windowFrame:host)
                 ui.setBackdropFrame(host.insetBy(dx:2,dy:1))
-                try expect(exposed(),"Geometry refresh covered a native edit")
+                try expect(paintedNative(),"Geometry refresh exposed the slide during a native edit")
                 ui.hide()
                 ui.presentNative(scene:scene,state:2,windowFrame:host)
-                try expect(exposed() && editStatus() == "PowerPoint edit · Click 2","Resuming disturbed native editing")
+                try expect(paintedNative() && editStatus() == "PowerPoint edit · Click 2","Resuming disturbed native editing")
                 try layoutCheck()
                 if mode != "filmstrip" {
                     try expect(buttons().contains { $0.title == "2 / 2" },"Native slide lost selected state")
                 }
                 requested = nil
                 try press(mode == "filmstrip" ? "State 2" : "Show selected state preview")
-                try expect(requested == 2 && exposed(),"State was displayed before the host confirmed it")
+                try expect(requested == 2 && paintedNative(),"The native input surface disappeared before the host confirmed the state")
                 preview()
                 try expect(overlays.allSatisfy(\.isVisible) && editStatus() == nil,"Could not preview the selected state again")
                 ui.setBusy(true)
@@ -252,12 +293,12 @@ struct InsertionUI {
         try expect(added.states.map(\.index) == Array(0...4) && added.states.allSatisfy { $0.image == nil && $0.items.isEmpty },
                    "Passive click outline reused an outdated picture or shape")
         ui.presentNative(scene:added,state:2,windowFrame:host)
-        try expect(exposed() && buttons().contains { $0.toolTip == "After click 4" } &&
+        try expect(paintedNative() && buttons().contains { $0.toolTip == "After click 4" } &&
                    bar.contentView?.subviews.contains { ($0 as? NSTextField)?.toolTip == "Timeline · 4 clicks" } == true,
                    "New click missing from native filmstrip or heading")
         requested = nil
         try press("After click 4")
-        try expect(requested == 4 && exposed(),"A newly discovered frame could not request its rendered preview")
+        try expect(requested == 4 && paintedNative(),"A newly discovered frame could not request its rendered preview")
         try press("Use compact scrubber")
         func slider() throws -> NSSlider {
             guard let barView = bar.contentView, let s = views(barView).compactMap({ $0 as? NSSlider }).first else {
@@ -272,11 +313,11 @@ struct InsertionUI {
                    buttons().contains { $0.title == "M / 1" } && exposed(),"Compact lost native focus or its tracking slider after click removal")
         try press("Shrink to corner")
         ui.presentNative(scene:added,state:0,windowFrame:host)
-        try expect(buttons().contains { $0.title == "0 / 4" } && editStatus() == "PowerPoint edit · Start" && exposed(),
+        try expect(buttons().contains { $0.title == "0 / 4" } && editStatus() == "PowerPoint edit · Start" && paintedNative(),
                    "Corner at Start did not show the new click count and edit status")
         ui.presentNative(scene:added,state:4,windowFrame:host)
         try expect(buttons().contains { $0.title == "4 / 4" } && buttons().contains { $0.toolTip == "Next state" && !$0.isEnabled } &&
-                   exposed(),"Corner last-state controls are stale")
+                   paintedNative(),"Corner last-state controls are stale")
         try press("Close Timeline")
         try expect(closed == 1 && panels.allSatisfy { !$0.isVisible } && grips().isEmpty,"Close left panels open")
         try expect(!app.isActive && app.keyWindow == nil,"Test stole focus")

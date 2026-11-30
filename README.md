@@ -9,7 +9,7 @@ The **PPTimeline** tab also organizes individually editable shapes into named la
 | Platform | Edition | Instructions |
 | --- | --- | --- |
 | Windows desktop PowerPoint | PPTimeline preview · .NET Framework 4.8+ | [Install and use the Windows edition](docs/windows-guide.md) |
-| PowerPoint on Mac | PPTimeline 2.7.2 · Apple silicon and Intel | [Mac guide](docs/mac-guide.md) · [Mac verification](docs/mac-verification.md) |
+| PowerPoint on Mac | PPTimeline 2.7.3 · Apple silicon and Intel | [Mac guide](docs/mac-guide.md) · [Mac verification](docs/mac-verification.md) |
 
 On Mac, select **After click 1** and paste a new object with **⌘V** to give it an entrance on that click. For a rectangle or text box, choose the tool in PowerPoint and draw on the slide. If the timeline doesn’t recognize that tool, use **gear → Draw with PowerPoint’s Insert Tool** to pass the next gesture to PowerPoint.
 

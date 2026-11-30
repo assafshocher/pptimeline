@@ -1,6 +1,6 @@
-# PPTimeline 2.7.2 for PowerPoint on Mac
+# PPTimeline 2.7.3 for PowerPoint on Mac
 
-Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
+Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. macOS can also ask to let PPTimeline access data from other apps when it opens PowerPoint’s temporary folder for state previews. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 
 ## Edit at a click
 
@@ -16,7 +16,7 @@ Select **After click 4**, for example. Drag a visible object directly to move it
 
 Open the **gear** in any palette size to set **Drag**, **Create**, and **Delete** defaults. They start at **Animated Motion Path**, **Appear**, and **Disappear**. **Sudden Teleport** jumps to the destination at the current click. Selecting a different entrance or exit applies that preset to subsequent shortcut edits. These choices apply on this Mac. Saved slides keep their native effects. Shimmer is available as an entrance. At **Start**, a drag sets the original position. On an object’s first entrance, a drag sets where it appears.
 
-On Mac, the Delete-key shortcut uses **System Settings → Privacy & Security → Accessibility** for PPTimeline. The timeline’s gear menu links to that setting when access is unavailable. You can always use **right-click → Delete Here** on a movable object. To operate the Animations ribbon on a specific shape without keyboard access, use **right-click → Select in PowerPoint**. PowerPoint owns Delete while typing, in Master, or when you explicitly select the source object in PowerPoint.
+Click a movable object in the numbered state, then press **Delete** (Backspace or Forward Delete). This works with the standard macOS permissions. If the object appears in a later state, choose the scope or **Cancel**. If this is the last state where it appears, the exit applies immediately. Inside a text box, Delete edits text. In **Master**, PowerPoint handles deletion normally. To select the native source object explicitly, use **right-click → Select in PowerPoint**.
 
 Move and then delete an object at the same click and the shortcut-created move is folded into the exit. Use two states to show a move before deletion, or use **After Previous** in the Animation Pane. PPTimeline can recover moves it has tracked during editing on the current ordinary slide. It preserves a path that was retimed in PowerPoint or whose editing history is unavailable after reopening the deck.
 
@@ -26,11 +26,11 @@ The timeline opens in **Master**, PowerPoint’s ordinary slide editor. Use the 
 
 To add something on a click, select **After click 1**, for example. Use PowerPoint’s **Insert** menu or **⌘V** immediately. A new picture, shape, table, or text box gets the configured entrance on click 1 and remains visible on later clicks. To make an object visible from the beginning, add it at **Start**. Pasted objects that already have animations keep their timing.
 
-For a rectangle, choose **Insert → Shape → Rectangle** in PowerPoint’s menu bar, then drag on the slide. You can also choose **Text Box** or a shape from the ribbon. For common shapes and text boxes, PPTimeline asks PowerPoint which drawing tool is selected and lets that tool take the next slide gesture. On Macs with Accessibility access it can also recognize selections from an accessible shape gallery. PowerPoint handles the next click or drag, then the timeline resumes state editing.
+For a rectangle, choose **Insert → Shape → Rectangle** in PowerPoint’s menu bar, then drag on the slide. You can also choose **Text Box** or a shape from the ribbon. For common shapes and text boxes, PPTimeline asks PowerPoint which drawing tool is selected and lets that tool take the next slide gesture. On Macs with Accessibility access it can also recognize selections from an accessible shape gallery. The state stays visible while you draw. An outline follows the pointer until PowerPoint places the shape. When you type in a text box, a small opening around the native text lets you see the characters and caret. For existing text that has moved, the opening follows the source text box in PowerPoint.
 
 If the preview still intercepts a drawing tool, choose **gear → Draw with PowerPoint’s Insert Tool**, then draw once with the selected tool. This fallback is available in every palette size. Press **Esc** to cancel. For shapes that need several clicks, such as a freeform outline, draw in **Master**.
 
-A plain click selects the displayed object for PowerPoint’s ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and press **Esc** to leave the text box and resume state dragging. You can also click empty space or select the same timeline state again. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
+A plain click selects the displayed object in the state. Choose **right-click → Select in PowerPoint** to target it in the native ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and press **Esc** to leave the text box and resume state dragging. You can also click empty space or select the same timeline state again. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
 
 ## What you see at a state
 
