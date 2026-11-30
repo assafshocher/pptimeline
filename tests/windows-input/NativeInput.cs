@@ -14,6 +14,7 @@ namespace PPTimeline
     {
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr flags, IntPtr xy);
         [DllImport("user32.dll")] private static extern IntPtr GetCapture();
+        [DllImport("user32.dll")] private static extern IntPtr GetFocus();
         [DllImport("user32.dll")] private static extern bool ReleaseCapture();
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
         private const uint Down = 0x201, Move = 0x200, Up = 0x202;
@@ -22,7 +23,7 @@ namespace PPTimeline
             if (!condition) throw new InvalidOperationException(message);
         }
 
-        private static void Send(Form window, uint kind, int x, int y)
+        private static void Send(Control window, uint kind, int x, int y)
         {
             var xy = new IntPtr((y << 16) | (x & 0xffff));
             SendMessage(window.Handle, kind, kind == Up ? IntPtr.Zero : new IntPtr(1), xy);
@@ -55,12 +56,23 @@ namespace PPTimeline
                 {
                     int basePresses = 0;
                     editor.MouseDown += (s, e) => basePresses++;
-                    editor.Show(); Application.DoEvents();
+                    var editorText = new TextBox { Bounds = new Rectangle(2, 2, 32, 20) };
+                    editor.Controls.Add(editorText);
+                    editor.Show(); editor.Activate(); editorText.Focus(); Application.DoEvents();
                     var host = new TimelineHost(editor, fixture);
                     using (var timeline = new TimelineWindow(host))
                     {
                         host.Publish(); Application.DoEvents();
                         var surface = Application.OpenForms.OfType<StateSurface>().Single();
+                        var bar = Application.OpenForms.Cast<Form>().Single(f => f.Text == "PPTimeline");
+                        var add = bar.Controls.OfType<Button>().Single(b => b.AccessibleName == "Add a click after the last state");
+                        int buttonClicks = 0; add.Click += (s, e) => buttonClicks++;
+                        Check(GetFocus() == editorText.Handle, "The fixture editor must retain initial keyboard focus.");
+                        Send(add, Down, add.Width / 2, add.Height / 2);
+                        Check(GetFocus() == editorText.Handle, "Pressing a palette button stole the editor's keyboard focus.");
+                        Send(add, Up, add.Width / 2, add.Height / 2);
+                        Check(buttonClicks == 1 && GetFocus() == editorText.Handle,
+                              "A palette click must run once and leave typing and paste in the editor.");
                         var start = new Point(60, 72);
                         var hit = WindowFromPoint(surface.PointToScreen(start));
                         Check(hit == surface.Handle, "Windows hit-testing did not choose the state canvas.");
@@ -81,6 +93,16 @@ namespace PPTimeline
                         Send(surface, Up, 217, 184);
                         Check(host.Writes == 1, "Losing capture wrote a second motion.");
                         CaptureFrame(surface, evidence, "4-cancelled", 164, 106, 217, 184);
+                        Send(surface, Down, 164, 106);
+                        Send(surface, Move, 202, 150);
+                        // A different window receives this release. Exercise the
+                        // watchdog with sampled hardware state, without injecting
+                        // desktop-wide input or delivering WM_LBUTTONUP to the canvas.
+                        surface.ObservePrimaryButton(true);
+                        surface.ObservePrimaryButton(false);
+                        Check(!surface.Dragging && GetCapture() != surface.Handle && host.Writes == 1,
+                              "Missing mouse-up left capture stuck or committed a move.");
+                        CaptureFrame(surface, evidence, "4b-release-outside", 164, 106, 202, 150);
                         host.ShowState(0);
                         CaptureFrame(surface, evidence, "5-returned-to-Start", 60, 72, 164, 106);
                         Check(basePresses == 0, "A numbered-state gesture reached the underlying editor.");
@@ -89,7 +111,7 @@ namespace PPTimeline
                               "Master did not give the underlying editor its canvas back.");
                     }
                 }
-                Console.WriteLine("PASS Windows hit testing, OS mouse messages, held-frame pixels, one drop, lost-capture cancellation, earlier pose and Master handoff.");
+                Console.WriteLine("PASS Windows hit testing, OS mouse messages, held-frame pixels, one drop, lost-capture and missing-release cancellation, preserved editor keyboard focus, earlier pose and Master handoff.");
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

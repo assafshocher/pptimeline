@@ -41,6 +41,24 @@ namespace PPTimeline
         }
     }
 
+    internal sealed class PaletteButton : Button
+    {
+        protected override void WndProc(ref Message m)
+        {
+            // Flat WinForms buttons call Focus() on mouse-down even when their
+            // parent returned MA_NOACTIVATE. Keep keyboard focus in PowerPoint,
+            // while preserving normal button clicks and accessibility invocation.
+            if (m.Msg == 0x0201 || m.Msg == 0x0203) // WM_LBUTTONDOWN, WM_LBUTTONDBLCLK
+            {
+                SetStyle(ControlStyles.Selectable, false);
+                try { base.WndProc(ref m); }
+                finally { SetStyle(ControlStyles.Selectable, true); }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     internal static class WindowInput
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -59,6 +77,7 @@ namespace PPTimeline
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int w, int h, uint flags);
 
+        internal static bool PrimaryButtonDown { get { return GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 0x02 : 0x01) < 0; } }
         internal static bool EscapeDown { get { return GetAsyncKeyState(0x1b) < 0; } }
         internal static float Scale(IntPtr owner)
         {
@@ -167,6 +186,7 @@ namespace PPTimeline
         private Point start;
         private PointF? proposed;
         private bool blockClick;
+        private bool observedButtonDown;
         private Rectangle paper;
         internal Action SelectionChanged;
         internal Action<Point> ObjectMenu;
@@ -223,7 +243,7 @@ namespace PPTimeline
         internal void ClearSelection() { Cancel(); selectedId = null; Invalidate(); }
         internal void Cancel()
         {
-            pressed = null; proposed = null; gestureScene = null; blockClick = false;
+            pressed = null; proposed = null; gestureScene = null; blockClick = false; observedButtonDown = false;
             if (Capture) Capture = false;
             Invalidate();
         }
@@ -241,6 +261,15 @@ namespace PPTimeline
             if (item == null) { host.Select(null); return; }
             pressed = item; gestureScene = host.Scene; gestureState = host.State;
             start = PointToScreen(e.Location); Capture = true;
+            observedButtonDown = WindowInput.PrimaryButtonDown;
+        }
+        internal void ObservePrimaryButton(bool down)
+        {
+            if (!Dragging) return;
+            // A nonactivating window can miss mouse-up when the pointer leaves
+            // its visible area. An unfinished gesture must never become a late drop.
+            if (down) observedButtonDown = true;
+            else if (observedButtonDown) Cancel();
         }
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
@@ -503,7 +532,11 @@ namespace PPTimeline
         private void Tick(object sender, EventArgs e)
         {
             if (disposed || closing || hasMenu || host.Busy || canvas.Committing) return;
-            if (canvas.Dragging) { if (WindowInput.EscapeDown) canvas.Cancel(); return; }
+            if (canvas.Dragging) {
+                if (WindowInput.EscapeDown) canvas.Cancel();
+                else canvas.ObservePrimaryButton(WindowInput.PrimaryButtonDown);
+                return;
+            }
             if (placing && WindowInput.EscapeDown) { EndPlacement(); Sync(); }
             if (placedDown) return;
             if (!scrub.Capture) host.Poll();
@@ -519,7 +552,7 @@ namespace PPTimeline
         }
         private Button Button(string text, string help, Action action)
         {
-            var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.White, AccessibleName = help, TabStop = false,
+            var b = new PaletteButton { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.White, AccessibleName = help, TabStop = false,
                 Margin = Padding.Empty, Padding = Padding.Empty, UseVisualStyleBackColor = false, AutoEllipsis = true, Font = normalFont };
             b.FlatAppearance.BorderColor = hairline; b.FlatAppearance.MouseOverBackColor = Tint;
             tips.SetToolTip(b, help); b.Click += (s, e) => { if (!disposed && !closing && !host.Busy) action(); };

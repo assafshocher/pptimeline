@@ -1,23 +1,35 @@
-# Inventory only. This never starts PowerPoint or changes Office settings.
+# Read-only inventory. Do not start or register PowerPoint as part of this check.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-$progId = 'PowerPoint.Application'
-$type = [Type]::GetTypeFromProgID($progId, $false)
+$registered = $false
 $serverExists = $false
-if ($null -ne $type) {
-    $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('CLSID\' + $type.GUID.ToString('B') + '\LocalServer32')
-    if ($null -ne $key) {
-        try {
-            $entry = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue(''))
-            $match = [regex]::Match($entry, '(?i)^\s*"?([^"]*?POWERPNT\.EXE)(?:"|\s|$)')
-            $serverExists = $match.Success -and [IO.File]::Exists($match.Groups[1].Value)
-        } finally { $key.Dispose() }
+$views = @([Microsoft.Win32.RegistryView]::Registry32)
+if ([Environment]::Is64BitOperatingSystem) { $views += [Microsoft.Win32.RegistryView]::Registry64 }
+foreach ($view in $views) {
+    $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot,$view)
+    $progKey = $null
+    $key = $null
+    try {
+        $progKey = $root.OpenSubKey('PowerPoint.Application\CLSID')
+        if ($null -eq $progKey) { continue }
+        $clsid = [string]$progKey.GetValue('')
+        if (!$clsid) { continue }
+        $registered = $true
+        $key = $root.OpenSubKey('CLSID\' + $clsid + '\LocalServer32')
+        if ($null -eq $key) { continue }
+        $entry = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue(''))
+        $match = [regex]::Match($entry, '(?i)^\s*"?([^"]*?POWERPNT\.EXE)(?:"|\s|$)')
+        if ($match.Success -and [IO.File]::Exists($match.Groups[1].Value)) { $serverExists = $true; break }
+    } finally {
+        if ($null -ne $key) { $key.Dispose() }
+        if ($null -ne $progKey) { $progKey.Dispose() }
+        $root.Dispose()
     }
 }
-if ($null -eq $type) {
+if (!$registered) {
     $text = 'Desktop Office integration: skipped. PowerPoint.Application is not registered on this runner.'
-} elseif (-not $serverExists) {
+} elseif (!$serverExists) {
     $text = 'Desktop Office integration: skipped. The registered PowerPoint server executable could not be verified on this runner.'
 } else {
     $text = 'PowerPoint COM registration and executable detected. Live desktop verification requires an interactive Office session; run the packaged Verify Windows command there.'

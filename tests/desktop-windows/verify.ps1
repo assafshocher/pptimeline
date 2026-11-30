@@ -33,8 +33,15 @@ function Passed([string]$check) {
 function Wait-For([string]$name,[scriptblock]$condition, [int]$seconds = 35) {
     $stop = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
-        $value = & $condition
-        if ($value) { return $value }
+        try {
+            $value = & $condition
+            if ($value) { return $value }
+        } catch {
+            # PowerPoint may reject automation briefly while it renders a frame.
+            # Only retry the two Office-busy errors. A changed document aborts.
+            $errorCode = $_.Exception.GetBaseException().HResult
+            if ($errorCode -ne -2147418111 -and $errorCode -ne -2147417846) { throw }
+        }
         Start-Sleep -Milliseconds 130
     } while ([DateTime]::UtcNow -lt $stop)
     throw "Timed out waiting for $name. Keep the test slide in front and use Fit to Window."
