@@ -514,7 +514,7 @@ namespace PPTimeline
             options = Button("Tools", "Animation defaults and timeline actions", () => OpenMenu(Tools(), Anchor(options)));
             close = Button("×", "Close timeline", Close);
             place = Button("Place", "Place one object with a PowerPoint drawing tool", TogglePlacement);
-            animate = Button("Animate…", "Add an animation on the next click", () => AnimationForSelection());
+            animate = Button("Animate…", "Choose an animation for the selected object", () => AnimationForSelection());
             remove = Button("Delete here", "Add an exit at the selected click", () => DeleteSelection());
             pageLeft = Button("‹", "Scroll thumbnails left", () => strip.Page(-1));
             pageRight = Button("›", "Scroll thumbnails right", () => strip.Page(1));
@@ -614,6 +614,8 @@ namespace PPTimeline
             bool showNote = placing || host.NativeEditing || !string.IsNullOrEmpty(localNotice) || !string.IsNullOrEmpty(host.Notice) ||
                 (host.Scene != null && host.Scene.Notices.ContainsKey(host.State));
             if (effective != SizeMode.Filmstrip && !showNote) height = 42;
+            bool wrapCorner = effective == SizeMode.Corner && width < 270;
+            if (wrapCorner) height += 31;
             int xPos = effective == SizeMode.Corner ? available.Right - Px(width + 6) : available.Left + (available.Width - Px(width)) / 2;
             var rect = new Rectangle(xPos, available.Bottom - Px(height + 5), Px(width), Px(height));
             bool firstLayout = bar.Bounds != rect || layoutKind != effective || lastWidth != width || lastScale != scale || showNoticeRow != showNote;
@@ -623,6 +625,7 @@ namespace PPTimeline
             {
                 bar.Bounds = rect;
                 foreach (Control c in bar.Controls) c.Visible = false;
+                add.Text = effective == SizeMode.Filmstrip ? "+ State" : "+";
                 if (effective == SizeMode.Filmstrip)
                 {
                     At(title, 10, 6, width - 314, 26);
@@ -634,16 +637,20 @@ namespace PPTimeline
                 }
                 else if (effective == SizeMode.Compact)
                 {
-                    At(master, 6, 7, 60, 27); At(title, 72, 7, 57, 27); At(scrub, 130, 7, width - 267, 30);
+                    At(master, 6, 7, 60, 27); At(title, 72, 7, 57, 27); At(scrub, 130, 7, width - 299, 30);
+                    At(add, width - 163, 7, 29, 27);
                     At(options, width - 131, 7, 47, 27); At(modeButton, width - 81, 7, 44, 27); At(close, width - 35, 7, 28, 27);
                     if (showNote) At(status, 8, 39, width - 16, 28);
                 }
                 else
                 {
-                    At(back, 5, 7, 26, 27); At(title, 35, 7, Math.Max(20, width - 191), 27);
-                    At(forward, width - 151, 7, 26, 27); At(options, width - 122, 7, 44, 27);
-                    At(modeButton, width - 75, 7, 41, 27); At(close, width - 31, 7, 26, 27);
-                    if (showNote) At(status, 8, 39, width - 16, 28);
+                    int arrow = wrapCorner ? width - 66 : width - 183;
+                    int toolsY = wrapCorner ? 38 : 7;
+                    At(back, 5, 7, 26, 27); At(title, 35, 7, arrow - 39, 27);
+                    At(forward, arrow, 7, 26, 27); At(add, arrow + 29, 7, 29, 27);
+                    At(options, width - 122, toolsY, 44, 27);
+                    At(modeButton, width - 75, toolsY, 41, 27); At(close, width - 31, toolsY, 26, 27);
+                    if (showNote) At(status, 8, toolsY + 32, width - 16, 28);
                 }
                 strip.Reveal(scale);
             }
@@ -809,14 +816,14 @@ namespace PPTimeline
             Action<string, int> author = (kind, id) => {
                 if (host.State == state && ReferenceEquals(captured, host.Scene) && host.CanDraw) host.Author(item, kind, id);
             };
-            Presets(Sub(menu, "Entrance").DropDownItems, Visibility, 1, false, id => author("entrance", id));
-            Presets(Sub(menu, "Emphasis").DropDownItems, Emphasis, 54, false, id => author("effect", id));
-            Presets(Sub(menu, "Motion path").DropDownItems, Paths, 86, false, id => author("effect", id));
-            Presets(Sub(menu, "Exit").DropDownItems, Visibility, 1, true, id => author("exit", id));
+            Presets(Sub(menu, "Entrance · Click " + TimelineScene.AnimationClick("entrance", state)).DropDownItems, Visibility, 1, false, id => author("entrance", id));
+            Presets(Sub(menu, "Emphasis · Click " + TimelineScene.AnimationClick("effect", state)).DropDownItems, Emphasis, 54, false, id => author("effect", id));
+            Presets(Sub(menu, "Motion path · Click " + TimelineScene.AnimationClick("effect", state)).DropDownItems, Paths, 86, false, id => author("effect", id));
+            Presets(Sub(menu, "Exit · Click " + TimelineScene.AnimationClick("exit", state)).DropDownItems, Visibility, 1, true, id => author("exit", id));
         }
         private ContextMenuStrip Animations(TimelineItem item)
         {
-            var menu = NewMenu(); menu.Items.Add(new ToolStripMenuItem("Add on click " + (host.State + 1)) { Enabled = false });
+            var menu = NewMenu(); menu.Items.Add(new ToolStripMenuItem(item.Name.Replace("&", "&&")) { Enabled = false });
             AnimationItems(menu.Items, item); return menu;
         }
         private ContextMenuStrip AnimationAndDelete()
@@ -827,7 +834,7 @@ namespace PPTimeline
                 menu.Items.Add(new ToolStripMenuItem(item.Name.Replace("&", "&&")) { Enabled = false });
                 if (item.Movable)
                 {
-                    AnimationItems(Sub(menu.Items, "Add animation on click " + (host.State + 1)).DropDownItems, item);
+                    AnimationItems(Sub(menu.Items, "Add animation").DropDownItems, item);
                     Command(menu.Items, "Delete here", () => host.Author(item, "hide", host.Exit), host.State > 0);
                 }
             }

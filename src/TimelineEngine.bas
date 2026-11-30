@@ -92,6 +92,7 @@ Private Type TLChange
     preset As Long
     isExit As Boolean
     newClick As Boolean
+    currentEntrance As Boolean
     afterPrevious As Boolean
     stepNo As Long
     attr As String
@@ -409,13 +410,17 @@ Private Sub InspectShape(ByVal obj As Shape, ByRef item As TLObject, ByRef h As 
 End Sub
 
 Private Sub ReadScene(ByRef m As TLModel)
-    Dim ids As New Collection, members As New Collection, locked As New Collection, seq As Sequence, e As Effect, i As Long, j As Long, k As Long
-    Dim h As Double, currentStep As Long, objectNo As Long, x As Double, y As Double
-    Dim index As Long, frame As Long
     If Presentations.Count = 0 Or Windows.Count = 0 Then Refuse "Open a slide in PowerPoint."
     If ActiveWindow.ViewType <> ppViewNormal And ActiveWindow.ViewType <> ppViewSlide Then Refuse "Switch PowerPoint to Normal view."
-    Set m.doc = ActivePresentation
-    Set m.page = ActiveWindow.View.Slide
+    ReadPage m, ActivePresentation, ActiveWindow.View.Slide, False
+End Sub
+
+Private Sub ReadPage(ByRef m As TLModel, ByVal doc As Presentation, ByVal page As Slide, ByVal forPDF As Boolean)
+    Dim ids As New Collection, members As New Collection, locked As New Collection, seq As Sequence, e As Effect, i As Long, j As Long, k As Long
+    Dim h As Double, currentStep As Long, objectNo As Long, x As Double, y As Double, checkOrigin As Boolean
+    Dim index As Long, frame As Long
+    Set m.doc = doc
+    Set m.page = page
     m.managed = (Len(m.page.Tags("FLOW_RESULT")) > 0)
     m.wid = m.doc.PageSetup.SlideWidth
     m.ht = m.doc.PageSetup.SlideHeight
@@ -423,7 +428,7 @@ Private Sub ReadScene(ByRef m As TLModel)
     m.bg = BackgroundRGB(m.page)
     m.nShapes = m.page.Shapes.Count
     ReDim m.items(0 To m.nShapes)
-    If m.page.TimeLine.InteractiveSequences.Count > 0 Then Refuse "Object-triggered animations require Master view."
+    If m.page.TimeLine.InteractiveSequences.Count > 0 And Not forPDF Then Refuse "Object-triggered animations require Master view."
     Set seq = m.page.TimeLine.MainSequence
     m.nEffects = seq.Count
     ReDim m.fx(0 To m.nEffects)
@@ -441,7 +446,7 @@ Private Sub ReadScene(ByRef m As TLModel)
             Case msoAnimTriggerOnPageClick
                 currentStep = currentStep + 1
             Case msoAnimTriggerAfterPrevious, msoAnimTriggerWithPrevious
-                If currentStep = 0 Then Refuse "Animations starting automatically on slide entry require Master view."
+                If currentStep = 0 And Not forPDF Then Refuse "Animations starting automatically on slide entry require Master view."
             Case Else
                 Refuse "This slide contains an unsupported animation trigger."
         End Select
@@ -487,14 +492,16 @@ Private Sub ReadScene(ByRef m As TLModel)
         m.poses(0, i).shown = m.items(i).physicalVisible And (m.items(i).firstKind <> E_SHOW)
     Next i
     k = 1
-    For frame = 1 To m.steps
-        For j = 1 To m.nShapes
-            m.poses(frame, j).x = m.poses(frame - 1, j).x
-            m.poses(frame, j).y = m.poses(frame - 1, j).y
-            m.poses(frame, j).shown = m.poses(frame - 1, j).shown
-            m.poses(frame, j).scaleX = m.poses(frame - 1, j).scaleX
-            m.poses(frame, j).scaleY = m.poses(frame - 1, j).scaleY
-        Next j
+    For frame = 0 To m.steps
+        If frame > 0 Then
+            For j = 1 To m.nShapes
+                m.poses(frame, j).x = m.poses(frame - 1, j).x
+                m.poses(frame, j).y = m.poses(frame - 1, j).y
+                m.poses(frame, j).shown = m.poses(frame - 1, j).shown
+                m.poses(frame, j).scaleX = m.poses(frame - 1, j).scaleX
+                m.poses(frame, j).scaleY = m.poses(frame - 1, j).scaleY
+            Next j
+        End If
         Do While k <= m.nEffects
             If m.fx(k).stepNo <> frame Then Exit Do
             objectNo = m.fx(k).item
@@ -516,7 +523,9 @@ Private Sub ReadScene(ByRef m As TLModel)
                     If m.poses(frame, objectNo).motionIndex <> 0 Then LimitObject m.items(objectNo), frame
                     x = m.items(objectNo).originX + m.fx(k).ax * m.wid
                     y = m.items(objectNo).originY + m.fx(k).ay * m.ht
-                    If Not m.fx(k).teleport And (m.poses(frame - 1, objectNo).shown Or Not (m.managed And m.items(objectNo).frame = frame + 1)) Then
+                    checkOrigin = Not (m.managed And m.items(objectNo).frame = frame + 1)
+                    If frame > 0 Then checkOrigin = checkOrigin Or m.poses(frame - 1, objectNo).shown
+                    If Not m.fx(k).teleport And checkOrigin Then
                         If Abs(x - m.poses(frame, objectNo).x) > 0.15 Or Abs(y - m.poses(frame, objectNo).y) > 0.15 Then LimitObject m.items(objectNo), frame
                     End If
                     m.poses(frame, objectNo).x = m.items(objectNo).originX + m.fx(k).bx * m.wid
@@ -553,9 +562,26 @@ Private Function Failure(ByVal message As String) As String
 End Function
 
 Public Function TLScene() As String
-    Dim m As TLModel, lines() As String, i As Long, k As Long, n As Long, canMove As Boolean
+    Dim m As TLModel
     On Error GoTo Failed
     ReadScene m
+    TLScene = SceneRecords(m)
+    RememberInsertBaseline m
+    Exit Function
+Failed:
+    TLScene = Failure(Err.Description)
+End Function
+
+' A PDF reads a windowless snapshot. Keep the live canvas and insertion watch
+' tied to their current slide and use the same settled poses as the editor.
+Public Function TLSceneForPDF(ByVal doc As Presentation, ByVal page As Slide) As String
+    Dim m As TLModel
+    ReadPage m, doc, page, True
+    TLSceneForPDF = SceneRecords(m)
+End Function
+
+Private Function SceneRecords(ByRef m As TLModel) As String
+    Dim lines() As String, i As Long, k As Long, n As Long, canMove As Boolean
     Dim affected As Long, firstName As String
     ReDim lines(0 To (m.steps + 1) * (m.nShapes + 1))
     lines(0) = Join(Array("SCENE", m.token, Num(m.wid), Num(m.ht), CStr(m.steps), CleanField(m.title), m.bg), vbTab)
@@ -596,11 +622,7 @@ Public Function TLScene() As String
         End If
     Next k
     ReDim Preserve lines(0 To n)
-    TLScene = Join(lines, vbLf)
-    RememberInsertBaseline m
-    Exit Function
-Failed:
-    TLScene = Failure(Err.Description)
+    SceneRecords = Join(lines, vbLf)
 End Function
 
 Public Function TLStamp() As String
@@ -893,9 +915,89 @@ Private Sub InsertLine(ByRef m As TLModel, ByRef change As TLChange)
     Refuse "PowerPoint could not create a native motion path for this click."
 End Sub
 
+Private Function IsEntrance(ByVal fx As Effect) As Boolean
+    IsEntrance = fx.EffectType >= msoAnimEffectAppear And fx.EffectType <= msoAnimEffectFold And fx.Exit <> msoTrue
+End Function
+
+' Ignore the newly added effect while locating the original click. A replacement
+' occupies the same slot so paths and After Previous effects retain their order.
+Private Sub PlaceEntrance(ByVal seq As Sequence, ByVal added As Effect, ByVal frame As Long)
+    Dim fx As Effect, previous As Effect, boundary As Effect, originalNext As Effect
+    Dim originalTrigger As MsoAnimTriggerType, trigger As MsoAnimTriggerType
+    Dim i As Long, stepNo As Long, entrances As Long, atClick As Boolean, moved As Boolean
+    Dim originalIndex As Long, changedTrigger As Boolean, detail As String
+    originalIndex = added.Index
+    originalTrigger = added.Timing.TriggerType
+    If originalIndex < seq.Count Then Set originalNext = seq(originalIndex + 1)
+    For i = 1 To seq.Count
+        If i <> originalIndex Then
+            Set fx = seq(i)
+            If fx.Timing.TriggerType = msoAnimTriggerOnPageClick Then stepNo = stepNo + 1
+            If stepNo > frame Then
+                If boundary Is Nothing Then Set boundary = fx
+                Exit For
+            End If
+            If stepNo = frame Then
+                atClick = True
+                If originalTrigger = msoAnimTriggerOnPageClick And fx.Timing.TriggerType = msoAnimTriggerAfterPrevious Then
+                    If boundary Is Nothing Then Set boundary = fx
+                End If
+                If fx.Shape.Id = added.Shape.Id And IsEntrance(fx) Then
+                    If Not ParagraphTarget(fx) And Not ParagraphTarget(added) Then
+                        entrances = entrances + 1
+                        Set previous = fx
+                    End If
+                End If
+            End If
+        End If
+    Next i
+    If Not atClick Then Refuse "The click selected for the entrance no longer exists."
+    trigger = originalTrigger
+    If trigger = msoAnimTriggerOnPageClick Then trigger = msoAnimTriggerWithPrevious
+    If entrances = 1 Then
+        Set boundary = previous
+        If originalTrigger = msoAnimTriggerOnPageClick Or previous.Timing.TriggerType = msoAnimTriggerOnPageClick Then trigger = previous.Timing.TriggerType
+    End If
+    On Error GoTo Restore
+    If Not boundary Is Nothing Then
+        If added.Index + 1 <> boundary.Index Then
+            moved = True
+            added.MoveBefore boundary
+            If added.Index + 1 <> boundary.Index Then Refuse "PowerPoint could not place the entrance at the selected click."
+        End If
+    ElseIf added.Index <> seq.Count Then
+        moved = True
+        added.MoveTo seq.Count
+        If added.Index <> seq.Count Then Refuse "PowerPoint could not place the entrance at the selected click."
+    End If
+    If added.Timing.TriggerType <> trigger Then
+        changedTrigger = True
+        added.Timing.TriggerType = trigger
+    End If
+    If added.Timing.TriggerType <> trigger Then Refuse "PowerPoint did not retain the entrance timing."
+    ' Delete only after the replacement has the requested slot and trigger.
+    If entrances = 1 Then previous.Delete
+    Exit Sub
+Restore:
+    detail = Err.Description
+    On Error Resume Next
+    If moved Then
+        If originalNext Is Nothing Then added.MoveTo seq.Count Else added.MoveBefore originalNext
+    End If
+    If changedTrigger Or moved Then added.Timing.TriggerType = originalTrigger
+    On Error GoTo 0
+    Refuse detail
+End Sub
+
 Private Sub InsertEffect(ByVal page As Slide, ByRef change As TLChange)
     Dim seq As Sequence, before As Long, trigger As MsoAnimTriggerType
     Set seq = page.TimeLine.MainSequence
+    If change.currentEntrance Then
+        Set change.created = seq.AddEffect(change.obj, change.preset, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+        If Not IsEntrance(change.created) Or change.created.EffectType <> change.preset Then Refuse "PowerPoint could not create this entrance."
+        PlaceEntrance seq, change.created, change.stepNo
+        Exit Sub
+    End If
     before = NextClickIndex(seq, change.stepNo)
     If change.newClick Then
         trigger = msoAnimTriggerOnPageClick
@@ -1404,6 +1506,27 @@ Private Function AddedBlock(ByVal seq As Sequence, ByVal extra As Long, ByVal id
     If prefix = nativeSequence.Count - suffix Then AddedBlock = prefix + 1
 End Function
 
+Private Function ReplacedEntranceAnchor(ByVal seq As Sequence) As Boolean
+    Dim i As Long, changed As Long, fx As Effect, fields As Variant, target As Variant
+    ' The normal ribbon can replace a preset in place. Its click remains the
+    ' same even though the old anchor signature included a different preset.
+    If nativeSequence Is Nothing Then Exit Function
+    If nativeSequence.Count <> seq.Count Then Exit Function
+    For i = 1 To seq.Count
+        Set fx = seq(i)
+        If GallerySignature(fx) <> nativeOrder(i) Then
+            changed = changed + 1
+            If changed > 1 Or Not IsEntrance(fx) Then Exit Function
+            If fx.Timing.TriggerType <> msoAnimTriggerOnPageClick Then Exit Function
+            fields = Split(nativeOrder(i), "/")
+            target = Split(fields(1), ",")
+            If CStr(fx.Shape.Id) <> target(0) Or CStr(fx.Timing.TriggerType) <> fields(2) Then Exit Function
+            If CStr(fx.EffectType) = target(1) Then Exit Function
+        End If
+    Next i
+    ReplacedEntranceAnchor = (changed = 1)
+End Function
+
 Private Function OldPrefix(ByVal frame As Long, ByVal seq As Sequence, ByVal first As Long, ByVal extra As Long) As String
     Dim i As Long, n As Long, value As String
     If frame = 0 Then Exit Function
@@ -1433,13 +1556,35 @@ Private Sub MoveBeforeBoundary(ByVal seq As Sequence, ByVal block As Collection,
     Next item
 End Sub
 
+Private Sub FollowClick(ByVal seq As Sequence, ByVal frame As Long)
+    Dim fx As Effect, anchor As String, n As Long, same As Long
+    For Each fx In seq
+        If fx.Timing.TriggerType = msoAnimTriggerOnPageClick Then
+            n = n + 1
+            If n = frame Then
+                anchor = ClickSignature(fx)
+                Exit For
+            End If
+        End If
+    Next fx
+    For Each fx In seq
+        If fx.Timing.TriggerType = msoAnimTriggerOnPageClick Then
+            If ClickSignature(fx) = anchor Then same = same + 1
+        End If
+    Next fx
+    insertFrame = frame
+    insertAnchors = ClickPrefix(seq, frame)
+    insertUniqueClick = ""
+    If same = 1 Then insertUniqueClick = anchor
+End Sub
+
 ' Called only for the watched window, by the event bridge. A stock-gallery
 ' Add Animation normally appends its effect to the end of the main sequence.
 ' Move the same native Effect, keeping its parameters and slide object intact.
 Public Function TLTrackNativeAnimation(ByVal ticket As String, ByVal page As Slide) As String
     Dim seq As Sequence, e As Effect, before As Effect, oldBefore As Effect, block As New Collection
     Dim first As Long, extra As Long, i As Long, n As Long, clicks As Long, watched As Long
-    Dim moved As Boolean, atIndex As Long, matches As Long, anchorSig As String
+    Dim moved As Boolean, atIndex As Long, entrancesOnly As Boolean, changedTriggers As Long, previousTypes() As Long
     If Len(ticket) = 0 Or ticket <> insertTicket Or nativeGalleryBusy Then Exit Function
     If page.SlideID <> insertSlideID Or Not (page.Parent Is insertDocument) Then Exit Function
     Set seq = page.TimeLine.MainSequence
@@ -1476,10 +1621,12 @@ Public Function TLTrackNativeAnimation(ByVal ticket As String, ByVal page As Sli
         GoTo Done
     End If
     If insertFrame = 0 And seq(first).Timing.TriggerType <> msoAnimTriggerOnPageClick Then GoTo Done
+    entrancesOnly = (insertFrame > 0)
     For i = first To first + extra - 1
         Set e = seq(i)
+        If Not IsEntrance(e) Then entrancesOnly = False
         ' Pasted animation belongs to the pasted objects; leave its sequence alone.
-        If ObjectIndex(insertAtPreview, e.Shape.Id) = 0 Then GoTo Done
+        If ObjectIndex(insertKnown, e.Shape.Id) = 0 Then GoTo Done
         Select Case e.Timing.TriggerType
             Case msoAnimTriggerOnPageClick: clicks = clicks + 1
             Case msoAnimTriggerWithPrevious, msoAnimTriggerAfterPrevious
@@ -1492,6 +1639,13 @@ Public Function TLTrackNativeAnimation(ByVal ticket As String, ByVal page As Sli
         GoTo Done
     End If
     watched = insertFrame
+    If watched > 0 And extra = 1 Then
+        If IsEntrance(seq(first)) Then
+            PlaceEntrance seq, seq(first), watched
+            FollowClick seq, watched
+            GoTo Done
+        End If
+    End If
     If first + extra <= seq.Count Then Set oldBefore = seq(first + extra)
     For i = 1 To seq.Count
         If i < first Or i >= first + extra Then
@@ -1513,25 +1667,25 @@ Public Function TLTrackNativeAnimation(ByVal ticket As String, ByVal page As Sli
         MoveBeforeBoundary seq, block, before
         If block(1).Index <> atIndex Then Refuse "PowerPoint did not insert the effect at the selected click."
     End If
+    If entrancesOnly And clicks > 0 Then
+        ' A gallery operation can emit a block of paragraph entrances. Keep
+        ' its internal order and automatic timings inside the selected click.
+        ReDim previousTypes(1 To block.Count)
+        For i = 1 To block.Count
+            Set e = block(i)
+            previousTypes(i) = e.Timing.TriggerType
+            changedTriggers = i
+            If previousTypes(i) = msoAnimTriggerOnPageClick Then
+                e.Timing.TriggerType = msoAnimTriggerWithPrevious
+                If e.Timing.TriggerType <> msoAnimTriggerWithPrevious Then Refuse "PowerPoint did not retain the entrance timing."
+            End If
+        Next i
+        GoTo Done
+    End If
     ' With/After Previous follows the last effect of the selected group. The
     ' existing click and its anchor continue to own ordinary edits and insertion.
     If clicks = 0 Then GoTo Done
-    watched = watched + clicks
-    For i = block.Count To 1 Step -1
-        If block(i).Timing.TriggerType = msoAnimTriggerOnPageClick Then
-            anchorSig = ClickSignature(block(i))
-            Exit For
-        End If
-    Next i
-    For Each e In seq
-        If e.Timing.TriggerType = msoAnimTriggerOnPageClick Then
-            If ClickSignature(e) = anchorSig Then matches = matches + 1
-        End If
-    Next e
-    insertAnchors = ClickPrefix(seq, watched)
-    insertFrame = watched
-    insertUniqueClick = ""
-    If matches = 1 Then insertUniqueClick = anchorSig
+    FollowClick seq, watched + clicks
 Done:
     RememberNativeSequence seq
     nativeGalleryBusy = False
@@ -1539,7 +1693,11 @@ Done:
 Failed:
     On Error Resume Next
     If moved Then MoveBeforeBoundary seq, block, oldBefore
-    TLTrackNativeAnimation = "PowerPoint could not place this effect at the next click. Check its order in the Animation Pane."
+    For i = 1 To changedTriggers
+        Set e = block(i)
+        e.Timing.TriggerType = previousTypes(i)
+    Next i
+    TLTrackNativeAnimation = "PowerPoint could not place this effect at the requested click. Check its order in the Animation Pane."
     Resume Done
 End Function
 
@@ -1659,7 +1817,8 @@ Public Function TLAuthor(ByVal args As String) As String
             .preset = preset
             .stepNo = frame
             .isExit = (action = "exit" Or hide)
-            .newClick = Not hide
+            .currentEntrance = (action = "entrance" And frame > 0)
+            .newClick = Not hide And Not .currentEntrance
         End With
         count = 1
     End If
@@ -1843,10 +2002,18 @@ Public Function TLStepMetadata(ByVal doc As Presentation, ByVal page As Slide) A
         watch = ResolvedInsertFrame(seq)
         If Not nativeSequence Is Nothing Then
             If seq.Count = nativeSequence.Count Then
-                ' Same-count retiming/reordering is native authorship. Adopt the
-                ' new order before deciding where a subsequent addition belongs.
-                If nativeRevision <> "" And nativeRevision <> Hex$(CLng(h)) Then RememberNativeSequence seq
-                nativeRevision = Hex$(CLng(h))
+                ' PowerPoint's Change Effect acts on the selected native effect
+                ' at its authored position, even when viewing another click.
+                If nativeRevision <> Hex$(CLng(h)) Then
+                    If ClickPrefix(seq, insertFrame) <> insertAnchors Then
+                        If ReplacedEntranceAnchor(seq) Then
+                            FollowClick seq, insertFrame
+                            watch = insertFrame
+                        End If
+                    End If
+                    RememberNativeSequence seq
+                    nativeRevision = Hex$(CLng(h))
+                End If
             End If
         End If
     End If

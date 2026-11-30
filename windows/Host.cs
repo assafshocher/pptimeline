@@ -364,7 +364,7 @@ namespace PPTimeline
                 Finish(); VerifyActive(false);
                 Request(token, N(frame), N(item.Id), kind, N(preset));
                 Require("TLAuthorBridge");
-                LoadState(kind == "hide" ? frame : frame + 1);
+                LoadState(TimelineScene.AnimationClick(kind, frame));
                 Notice = "";
             }, false, true);
         }

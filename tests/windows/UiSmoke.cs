@@ -28,9 +28,9 @@ namespace PPTimeline
         internal IntPtr Owner { get; private set; }
         internal Rectangle Paper { get; private set; }
         internal Rectangle Viewport { get { return Paper; } }
-        internal Rectangle WindowBounds { get; private set; }
+        internal Rectangle WindowBounds { get; set; }
         internal bool CanDraw { get { return State >= 0 && !NativeEditing; } }
-        internal int Writes, Clicks;
+        internal int Writes, Clicks, Appends;
         internal PointF Last;
         internal int LastId;
         private readonly string folder;
@@ -43,7 +43,7 @@ namespace PPTimeline
         }
         internal void Poll() { }
         internal void ShowState(int index) { State = index; Publish(); }
-        internal void Append() { }
+        internal void Append() { Appends++; }
         internal void SetDefaults(bool jump, int entrance, int exit) { Teleport = jump; Entrance = entrance; Exit = exit; Publish(); }
         internal bool CloseTimeline() { Ended = true; return true; }
         internal bool Move(TimelineItem item, PointF target)
@@ -112,6 +112,19 @@ namespace PPTimeline
             var item = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == name); item.PerformClick();
             menu.Close(); Application.DoEvents();
         }
+        private static void CheckAppend(TimelineHost host, Form bar)
+        {
+            var add = Button(bar, "Add a click after the last state");
+            Require(bar.ClientRectangle.Contains(add.Bounds) && bar.Controls.Cast<Control>().Where(c => c != add && c.Visible)
+                    .All(c => !c.Bounds.IntersectsWith(add.Bounds)), "Add State clipped or covered");
+            int count = host.Appends;
+            add.PerformClick();
+            Require(host.Appends == count + 1, "Add State did not append once");
+            host.Busy = true; host.Publish();
+            Require(!add.Enabled, "Small Add State enabled during a write");
+            host.Busy = false; host.Publish();
+            Require(add.Enabled, "Small Add State failed to re-enable");
+        }
         [STAThread]
         internal static int Main()
         {
@@ -153,7 +166,13 @@ namespace PPTimeline
                         Require(host.State == -1 && !surface.Visible, "Master must release the canvas");
                         Mode(ui, bar, "Scrubber");
                         Require(bar.Controls.OfType<TrackBar>().Single().Visible, "No compact scrubber");
+                        CheckAppend(host, bar);
                         Mode(ui, bar, "Corner counter");
+                        CheckAppend(host, bar);
+                        var fullWindow = host.WindowBounds;
+                        host.WindowBounds = new Rectangle(fullWindow.Location, new Size((int)Math.Ceiling(215 * WindowInput.Scale(host.Owner)), fullWindow.Height));
+                        host.Publish(); CheckAppend(host, bar);
+                        host.WindowBounds = fullWindow; host.Publish();
                         Button(bar, "Next state").PerformClick(); Application.DoEvents();
                         Require(host.State == 0 && surface.Visible, "Corner counter failed to navigate");
                         Button(bar, "Choose timeline size").PerformClick(); Application.DoEvents();

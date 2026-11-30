@@ -24,6 +24,11 @@ struct AnimationDefaults: Equatable {
 }
 
 enum TimelinePresets {
+    static func destinationClick(for kind: String, at state: Int) -> Int {
+        if kind.hasPrefix("hide") { return state }
+        return kind == "entrance" ? max(1, state) : state + 1
+    }
+
     static let visibility = [
         "Appear", "Fly", "Blinds", "Box", "Checkerboard", "Circle", "Crawl", "Diamond",
         "Dissolve", "Fade", "Flash Once", "Peek", "Plus", "Random Bars", "Spiral", "Split",
@@ -750,7 +755,7 @@ final class TimelineUI: NSObject {
         canvas.addSubview(selectionResponder)
         selectionResponder.onEscape = { [weak self] in self?.invalidateKeyboardDeleteSelection() }
         selectionResponder.onCommand = { [weak self] command,value in
-            guard let self, self.canvasWindow.isKeyWindow, let item=self.keyboardDeleteTarget else { return }
+            guard let self, self.canvasWindow.isKeyWindow, let item=self.keyboardSelectionTarget else { return }
             self.onSelectionCommand?(self.state,item,command,value)
         }
         canvas.setAccessibilityElement(true)
@@ -774,7 +779,7 @@ final class TimelineUI: NSObject {
         }
         canvas.onObjectClick = { [weak self] i,item in
             guard let self else { return }
-            self.directDeleteKey = i > 0 && item.movable ? item.key : nil
+            self.directDeleteKey = i >= 0 && item.movable ? item.key : nil
             self.onObjectClick?(i,item)
         }
         canvas.onMove = { [weak self] i, item, p in
@@ -1041,20 +1046,24 @@ final class TimelineUI: NSObject {
         state >= 0 && !busy && !editingNatively && canvas.shown?.items.contains(where:{ $0.movable }) == true
     }
 
-    private var canDeleteSelection: Bool {
-        isShowing && state > 0 && canTarget && canvasWindow.isVisible && !awaitingNativePlacement &&
-            !canvas.hasPointerGesture && !canvas.awaitingMove && pick == nil && onHide != nil
+    private var canSelectObject: Bool {
+        isShowing && canTarget && canvasWindow.isVisible && !awaitingNativePlacement &&
+            !canvas.hasPointerGesture && !canvas.awaitingMove && pick == nil
     }
 
-    // A selected row or a retained outline alone must never redirect PowerPoint's keyboard.
-    var keyboardDeleteTarget: TimelineItem? {
-        guard canDeleteSelection, deleteScope == nil, let item = canvas.selectedItem,
+    private var canDeleteSelection: Bool { state > 0 && canSelectObject && onHide != nil }
+
+    var keyboardDeleteTarget: TimelineItem? { canDeleteSelection ? keyboardSelectionTarget : nil }
+
+    // Only a direct state-canvas selection may lend its native shape to the ribbon.
+    var keyboardSelectionTarget: TimelineItem? {
+        guard canSelectObject, deleteScope == nil, let item = canvas.selectedItem,
               item.key == directDeleteKey, item.movable else { return nil }
         return item
     }
 
     func takeSelectionKeys() -> Bool {
-        guard keyboardDeleteTarget != nil, canvasWindow.isVisible else { return false }
+        guard keyboardSelectionTarget != nil, canvasWindow.isVisible else { return false }
         canvasWindow.takesSelectionKeys = true
         canvasWindow.makeKey()
         guard canvasWindow.makeFirstResponder(selectionResponder), canvasWindow.isKeyWindow else {
@@ -1071,6 +1080,10 @@ final class TimelineUI: NSObject {
         if canvasWindow.firstResponder === selectionResponder { canvasWindow.makeFirstResponder(nil) }
         if canvasWindow.isKeyWindow { canvasWindow.resignKey() }
         finishingKeySelection = false
+    }
+
+    var ownsSelectionKeys: Bool {
+        canvasWindow.isKeyWindow && canvasWindow.firstResponder === selectionResponder
     }
 
     func flushSelectionText() { selectionResponder.flushText() }
@@ -1140,7 +1153,7 @@ final class TimelineUI: NSObject {
     private var gestureHint: String? {
         guard mode == .filmstrip, state >= 0, !editingNatively else { return nil }
         switch pick {
-        case .animate: return "Click the object to animate on the next click."
+        case .animate: return "Click the object you want to animate."
         case .hide: return "Click the object to remove at this click."
         case nil:
             if nativeDrawingToolActive { return "Choose Insert → Shapes or Text Box. Esc cancels." }
@@ -1361,7 +1374,7 @@ final class TimelineUI: NSObject {
     private func showPresets(for item:TimelineItem,from view:NSView,at point:NSPoint? = nil) {
         let menu = NSMenu(title:"Add animation")
         menu.autoenablesItems = false
-        menu.command("Animate " + item.name + " on click " + String(state+1),enabled:false) {}
+        menu.command("Animate " + item.name,enabled:false) {}
         appendAnimationChoices(menu,item:item)
         menu.popUp(positioning:nil,at:point ?? NSPoint(x:0,y:view.bounds.height),in:view)
     }
@@ -1374,7 +1387,8 @@ final class TimelineUI: NSObject {
     private func appendAnimationChoices(_ menu:NSMenu,item:TimelineItem) {
         let index = state, token = scene?.token
         func choices(_ title:String, _ kind:String, _ first:Int, _ names:[String]) -> NSMenu {
-            let group = menu.section(title)
+            let click = TimelinePresets.destinationClick(for:kind,at:index)
+            let group = menu.section("\(title) · Click \(click)")
             for (offset,name) in names.enumerated().sorted(by:{ $0.element.localizedStandardCompare($1.element) == .orderedAscending }) {
                 let id = first + offset
                 if kind == "exit" && !TimelinePresets.supportsVisibility(id,exit:true) { continue }
@@ -1400,7 +1414,7 @@ final class TimelineUI: NSObject {
         let menu = NSMenu(title:item.name)
         menu.autoenablesItems = false
         menu.command(item.name,enabled:false) {}
-        let animations = menu.section("Add Animation on Click " + String(state+1))
+        let animations = menu.section("Add Animation")
         appendAnimationChoices(animations,item:item)
         let index = state, token = scene?.token
         menu.command("Delete Here · " + TimelinePresets.visibilityName(preferences.exit,exit:true),
@@ -1434,7 +1448,7 @@ final class TimelineUI: NSObject {
                 guard let self else { return }
                 self.setNativeDrawingToolActive(!self.nativeDrawingToolActive)
             }
-            menu.command("Add Animation on Click " + String(state+1) + "…",enabled:canTarget && onAddAnimation != nil) { [weak self] in
+            menu.command("Add Animation…",enabled:canTarget && onAddAnimation != nil) { [weak self] in
                 guard let self else { return }; self.beginPick(.animate,from:self.toolsButton ?? self.surface)
             }
             menu.command("Delete at This Click…",enabled:canTarget && state > 0 && onHide != nil) { [weak self] in
@@ -1481,6 +1495,16 @@ final class TimelineUI: NSObject {
         }
     }
 
+    private func addAppendButton(_ rect:CGRect, iconOnly:Bool = false) {
+        addStateButton = button(iconOnly ? "+" : "+ State",iconOnly ? "plus" : nil,"Add state after the last click",rect) { [weak self] in
+            guard let self, !self.busy else { return }
+            self.onAppend?()
+        }
+    }
+
+    private let compactWrapWidth: CGFloat = 357
+    private let cornerWrapWidth: CGFloat = 298
+
     private func paletteSize() -> NSSize {
         let limit = max(190, lastWindow.width-24)
         if message != nil { return NSSize(width:min(520,limit),height:72) }
@@ -1491,8 +1515,8 @@ final class TimelineUI: NSObject {
             let w = min(max(ideal,358),min(650,limit))
             let base:CGFloat = w < 350 ? 145 : 115
             size = NSSize(width:w,height:base)
-        case .compact: size = NSSize(width:min(466,limit),height:limit < 325 ? 78 : 48)
-        case .badge: size = NSSize(width:min(274,limit),height:limit < 266 ? 72 : 40)
+        case .compact: size = NSSize(width:min(466,limit),height:limit < compactWrapWidth ? 78 : 48)
+        case .badge: size = NSSize(width:min(306,limit),height:limit < cornerWrapWidth ? 72 : 40)
         }
         return NSSize(width:size.width,height:size.height+noticeHeight(width:size.width))
     }
@@ -1608,10 +1632,7 @@ final class TimelineUI: NSObject {
             spinner.setAccessibilityLabel("Updating native animation")
             surface.addSubview(spinner); progress = spinner
             addToolsButton(NSRect(x:wraps ? w-72 : w-217,y:5,width:27,height:25))
-            let add = button("+ State",nil,"Add state after the last click",NSRect(x:wraps ? 8 : w-184,y:toolsY,width:77,height:25)) { [weak self] in
-                if let self = self, !self.busy { self.onAppend?() }
-            }
-            addStateButton = add; add.isEnabled = onAppend != nil && !busy
+            addAppendButton(NSRect(x:wraps ? 8 : w-184,y:toolsY,width:77,height:25))
             _ = button("Scrub","slider.horizontal.3","Use compact scrubber",NSRect(x:wraps ? 88 : w-105,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.compact) }
             _ = button("Mini","rectangle.compress.vertical","Shrink to corner",NSRect(x:wraps ? 122 : w-73,y:toolsY,width:31,height:25)) { [weak self] in self?.sized(.badge) }
             _ = button("×","xmark","Close Timeline",NSRect(x:w-37,y:5,width:27,height:25)) { [weak self] in self?.closeRequested() }
@@ -1642,7 +1663,7 @@ final class TimelineUI: NSObject {
                 container.scrollToVisible(selected.frame)
             }
         case .compact:
-            let wraps = w < 325
+            let wraps = w < compactWrapWidth
             let y:CGFloat = wraps ? 41 : 9, toolsY:CGFloat = wraps ? 7 : 9
             _ = button("Master",nil,"Return to ordinary slide editing",NSRect(x:8,y:y,width:61,height:29)) { [weak self] in self?.choose(-1) }
             let readout = stateReadout(NSRect(x:69,y:y,width:52,height:29))
@@ -1650,7 +1671,8 @@ final class TimelineUI: NSObject {
             let strip = StateSlider(value:Double(max(0,state)),minValue:0,maxValue:Double(max(1,maxState)),target:self,action:#selector(scrub(_:)))
             strip.isContinuous = true
             strip.setAccessibilityLabel("Timeline state"); strip.toolTip = "Drag to a state"
-            strip.frame = NSRect(x:123,y:y+2,width:w-(wraps ? 134 : 258),height:27); surface.addSubview(strip); slider = strip
+            strip.frame = NSRect(x:123,y:y+2,width:w-(wraps ? 134 : 290),height:27); surface.addSubview(strip); slider = strip
+            addAppendButton(NSRect(x:w-164,y:toolsY,width:28,height:28),iconOnly:true)
             addToolsButton(NSRect(x:w-132,y:toolsY,width:27,height:28))
             _ = button("Full","film","Expand filmstrip",NSRect(x:w-100,y:toolsY,width:30,height:28)) { [weak self] in self?.sized(.filmstrip) }
             _ = button("Mini","rectangle.compress.vertical","Shrink to corner",NSRect(x:w-68,y:toolsY,width:30,height:28)) { [weak self] in self?.sized(.badge) }
@@ -1662,19 +1684,20 @@ final class TimelineUI: NSObject {
             updateCompactLabels()
         case .badge:
             let y:CGFloat = 5, right = w - 7
-            let wraps = w < 266
+            let wraps = w < cornerWrapWidth
             let toolsY:CGFloat = wraps ? 36 : y
             _ = button("Master",nil,"Return to ordinary slide editing",NSRect(x:6,y:y,width:61,height:29)) { [weak self] in self?.choose(-1) }
             let previous = button("‹","chevron.left","Previous state",NSRect(x:71,y:y,width:25,height:29)) { [weak self] in
                 guard let self = self else { return }; self.choose(max(-1,self.state-1))
             }
             previous.isEnabled = state >= 0
-            let nextX = wraps ? right-26 : right-119
+            let nextX = wraps ? right-26 : right-151
             stateReadout(NSRect(x:97,y:y,width:nextX-98,height:29))
             let next = button("›","chevron.right","Next state",NSRect(x:nextX,y:y,width:26,height:29)) { [weak self] in
                 guard let self = self else { return }; self.choose(self.state+1)
             }
             next.isEnabled = state < (scene?.states.last?.index ?? 0)
+            addAppendButton(NSRect(x:right-122,y:toolsY,width:28,height:29),iconOnly:true)
             addToolsButton(NSRect(x:right-90,y:toolsY,width:26,height:29))
             _ = button("Full","film","Expand filmstrip",NSRect(x:right-62,y:toolsY,width:28,height:29)) { [weak self] in self?.sized(.filmstrip) }
             _ = button("×","xmark","Close Timeline",NSRect(x:right-30,y:toolsY,width:26,height:29)) { [weak self] in self?.closeRequested() }

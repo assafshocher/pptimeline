@@ -2,7 +2,50 @@ import AppKit
 import Foundation
 
 @main struct HostTests {
+    static func checkExportPDF() throws {
+        let fm = FileManager.default
+        let session = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:session,withIntermediateDirectories:false)
+        defer { try? fm.removeItem(at:session) }
+        let child = session.appendingPathComponent("PPTimeline-PDF-test")
+        try fm.createDirectory(at:child,withIntermediateDirectories:false)
+        let bytes = Data("%PDF-1.7\n".utf8)
+        let shape = child.appendingPathComponent("states.pdf")
+        try bytes.write(to:shape)
+        let document = "/Users/Presenter/Route α.pptx"
+        let bridge = PowerPointBridge(folder:session) { name,args,_ in
+            precondition(name == "TLExportPDFForMac" && args == [session.path,document])
+            try "OK\tPPTimeline-PDF-test\t8\tIncluded hidden slides: 1.\nSlide 4: artwork approximated.".write(
+                to:session.appendingPathComponent("pdf-result.tsv"),atomically:true,encoding:.utf8)
+            return 1
+        }
+        let pdf = try bridge.exportPDF(document:document)
+        precondition(pdf.pages == 8 && pdf.warnings.contains("Slide 4") && pdf.url == shape)
+        let destination = session.appendingPathComponent("route.pdf")
+        try PDFDestination(destination).publish(pdf)
+        let installed = try Data(contentsOf:destination)
+        precondition(installed == bytes)
+        try Data("previous".utf8).write(to:destination)
+        try PDFDestination(destination).publish(pdf)
+        let replaced = try Data(contentsOf:destination)
+        precondition(replaced == bytes)
+        let stale = try PDFDestination(destination)
+        let newer = Data("other edit".utf8)
+        try newer.write(to:destination,options:.atomic)
+        do { try stale.publish(pdf); preconditionFailure("Replaced an updated destination") } catch is HostError {}
+        let kept = try Data(contentsOf:destination)
+        precondition(kept == newer)
+        do {
+            _ = try StatePDF.read(record:"OK\tPPTimeline-PDF-../outside\t1\t",in:session,status:1)
+            preconditionFailure("Accepted an arbitrary output path")
+        } catch is HostError {}
+        pdf.discard()
+        precondition(!fm.fileExists(atPath:child.path))
+        print("PASS PDF export identity, hidden-slide warnings, new and replacement publication, changed-file guard and cleanup")
+    }
+
     static func main() throws {
+        try checkExportPDF()
         checkScopedDeleteKeys()
         checkLocalSelectionResponder()
         checkPreviewUpdate()
@@ -44,7 +87,7 @@ import Foundation
         precondition(fallback.backdrop!.contains(fallback.paper))
         try FileManager.default.removeItem(at:path.appendingPathComponent("state-1.png"))
         do { _ = try SceneFormat.read(at:path); preconditionFailure("Missing native preview should fail") } catch {}
-        print("PASS UTF-8 scene, layer/hit order, snapshot requirement, screen coordinates and opaque fallback.")
+        print("PASS UTF-8 scene, front-to-back hit testing, snapshot requirement, screen coordinates and opaque fallback.")
     }
 
     static func checkLocalSelectionResponder() {
@@ -194,6 +237,10 @@ import Foundation
         let item = scene.states[0].items[0]
         try bridge.selectObject(scene:scene,state:0,item:item)
         precondition(calls.last == "TLSelectObject" && latestArgs == [folder.path,scene.token,"0",item.key])
+        try bridge.selectObject(scene:scene,state:0,item:item,forRibbon:true)
+        precondition(calls.last == "TLSelectObject" && latestArgs == [folder.path,scene.token,"0",item.key,"ribbon"])
+        bridge.releaseRibbonSelection(token:scene.token,state:0,id:item.key)
+        precondition(calls.last == "TLReleaseRibbonSelection" && latestArgs == [folder.path,scene.token,"0",item.key])
         try bridge.selectObject(scene:scene,state:0,item:nil)
         precondition(calls.last == "TLSelectObject" && latestArgs == [folder.path,scene.token,"0","0"])
         calls.removeAll()

@@ -1,6 +1,6 @@
 # PPTimeline for Windows · preview
 
-PPTimeline adds a click timeline and named layers to desktop PowerPoint. The Windows preview requires desktop PowerPoint for Windows with VBA add-ins enabled and .NET Framework 4.8 or later. Recipients can play the saved presentation in ordinary PowerPoint.
+PPTimeline adds a click timeline to desktop PowerPoint. The Windows preview requires desktop PowerPoint for Windows with VBA add-ins enabled and .NET Framework 4.8 or later. Recipients can play the saved presentation in ordinary PowerPoint.
 
 ## Install
 
@@ -15,17 +15,19 @@ This preview is unsigned. PowerPoint may block downloaded add-ins. If it does, u
 
 Select **After click 1**. Grab the body of a visible object, move it, and release. The preview follows the pointer. The new position is written to the current click as a native PowerPoint effect. **Start** represents the initial layout. **Master** returns to the ordinary PowerPoint canvas for slide-wide edits such as changing text.
 
-Use **+ State** to append a click. **Animate…** inserts the following click and shifts the later clicks. Effects set to **With Previous** and **After Previous** share a click. **Delete Here** applies an exit. The preferences let you choose a motion path or an instant jump for moves and change the default entrance and exit.
+Use **+ State** to append a click. **Animate…** applies an entrance at the selected numbered click. A new On Click emphasis, path or exit inserts the following click and shifts later clicks. The compact scrubber and corner counter also include **+ State**. Effects set to **With Previous** and **After Previous** share a click. **Delete Here** applies an exit. The preferences let you choose a motion path or an instant jump for moves and change the default entrance and exit.
 
 Paste with **Ctrl+V**. If you want to draw a new shape or text box on the slide, choose **Place**, select PowerPoint’s drawing tool, and draw once. Use PowerPoint’s normal Save and Slide Show commands.
-
-In Master, select one or more native shapes, choose **PPTimeline → Assign to layer**, and enter a name. **Browse layers** lets you select and manage those shapes independently.
 
 If a zoomed or panned view prevents PPTimeline from locating the slide canvas, choose **Fit to Window** in PowerPoint, then select the click again.
 
 ## Remove or update
 
 Close the timeline with **×** and leave PowerPoint open. For an update from Cueweave, close its timeline first. The PPTimeline installer migrates the previous registration and keeps your existing preferences. For an update, run **Install PPTimeline.cmd** from the newly extracted package. To remove the Windows companion and its PowerPoint registration, run **Uninstall PPTimeline.cmd** from an extracted package. Presentations retain their native animations.
+
+## Export every state to PDF
+
+In PowerPoint, choose **PPTimeline → Export timeline PDF** and choose a destination. Pages follow presentation order, with Start and one page per presenter click. A slide with no clicks contributes one page. Hidden slides are included. The add-in reports hidden slides and any approximations before publishing the PDF.
 
 ## Verify on your Windows desktop
 

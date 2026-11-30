@@ -9,7 +9,7 @@
     <RootNamespace>PPTimeline</RootNamespace>
     <Version>0.1.1</Version>
     <Product>PPTimeline</Product>
-    <Description>A state timeline and layers for Microsoft PowerPoint.</Description>
+    <Description>An animation timeline for Microsoft PowerPoint.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>

@@ -18,6 +18,12 @@ namespace PPTimeline
 
     internal sealed class TimelineScene
     {
+        public static int AnimationClick(string kind, int state)
+        {
+            if (kind == "hide") return state;
+            return kind == "entrance" ? Math.Max(1, state) : state + 1;
+        }
+
         public string Folder { get; private set; }
         public string Token { get; private set; }
         public float Width { get; private set; }

@@ -18,6 +18,7 @@ Private mInsertSignalled As Boolean
 Private mNewShapeSelected As Boolean
 Private mNativeText As Collection
 Private mCaretShape As Shape
+Private mRibbonShapeID As String
 Private mKeyboardTextShape As Shape
 Private mKeyboardTextValue As String
 Private mCaretBounds As String
@@ -36,7 +37,7 @@ Private mLiveBusy As Boolean
 Private mLivePending As Boolean
 Private mChangingScene As Boolean
 
-Private Function SessionPath(ByVal folder As String) As String
+Public Function SessionPath(ByVal folder As String) As String
     Dim prefix As String, leaf As String, separator As String
 #If Mac Then
     prefix = Environ$("TMPDIR")
@@ -70,9 +71,9 @@ Private Function Num(ByVal value As Double) As String
     Num = Trim$(Str$(value))
 End Function
 
-Private Sub UTF8Text(ByVal file As String, ByVal value As String)
-    Dim bytes() As Byte, n As Long, i As Long, code As Long, second As Long, h As Integer
-    Dim failure As Long, message As String
+Public Sub TLUTF8Buffer(ByVal value As String, ByRef bytes() As Byte, ByRef n As Long)
+    Dim i As Long, code As Long, second As Long
+    n = 0
     ReDim bytes(0 To Len(value) * 3 + 3)
     For i = 1 To Len(value)
         code = AscW(Mid$(value, i, 1)) And &HFFFF&
@@ -100,6 +101,11 @@ Private Sub UTF8Text(ByVal file As String, ByVal value As String)
             bytes(n + 3) = 128 Or (code And 63): n = n + 4
         End Select
     Next i
+End Sub
+
+Private Sub UTF8Text(ByVal file As String, ByVal value As String)
+    Dim bytes() As Byte, n As Long, h As Integer, failure As Long, message As String
+    TLUTF8Buffer value, bytes, n
     On Error GoTo Failed
     h = FreeFile
     Open file For Output As #h
@@ -317,8 +323,8 @@ Failed:
     Err.Raise vbObjectError + 411, "PPTimeline", "Preview could not be created. " & problem
 End Function
 
-Private Function ScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVal path As String, _
-                              ByVal w As Long, ByVal h As Long, ByRef simplified As Boolean) As Shape
+Public Function TLScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVal path As String, _
+                              ByVal w As Long, ByVal h As Long, ByRef simplified As Boolean, Optional ByVal vectorFile As String = "") As Shape
     Dim picture As Shape, angle As Single, i As Long, distance As Long
     Dim x As Single, y As Single, problem As String
     angle = original.Rotation
@@ -329,13 +335,21 @@ Private Function ScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVa
     ' these operations are on the windowless scratch slide.
     On Error Resume Next
     If angle <> 0 Then original.Rotation = 0
-    DeleteFile path
-    original.Export path, ppShapeFormatPNG, w, h, ppRelativeToSlide
-    If Err.Number <> 0 Then
+    If Len(vectorFile) > 0 Then
+        DeleteFile vectorFile
+        original.Export vectorFile, 6  ' ppShapeFormatSVG on recent PowerPoint versions
+        If Err.Number = 0 Then Set picture = page.Shapes.AddPicture(vectorFile, msoFalse, msoTrue, x, y, original.Width, original.Height)
         Err.Clear
-        original.Export path, ppShapeFormatPNG
     End If
-    If Err.Number = 0 Then Set picture = page.Shapes.AddPicture(path, msoFalse, msoTrue, x, y, original.Width, original.Height)
+    If picture Is Nothing Then
+        DeleteFile path
+        original.Export path, ppShapeFormatPNG, w, h, ppRelativeToSlide
+        If Err.Number <> 0 Then
+            Err.Clear
+            original.Export path, ppShapeFormatPNG
+        End If
+        If Err.Number = 0 Then Set picture = page.Shapes.AddPicture(path, msoFalse, msoTrue, x, y, original.Width, original.Height)
+    End If
     Err.Clear
     On Error GoTo Failed
     If angle <> 0 Then original.Rotation = angle
@@ -352,14 +366,14 @@ Private Function ScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVa
     For i = 1 To distance
         picture.ZOrder msoSendBackward
     Next i
-    Set ScaleArtwork = picture
+    Set TLScaleArtwork = picture
     Exit Function
 Failed:
     problem = Err.Description
     Err.Raise vbObjectError + 413, "PPTimeline", "PowerPoint could not render the scaled object. " & problem
 End Function
 
-Private Sub FrameOffsets(ByRef rows() As String, ByVal lastState As Long, ByRef starts() As Long)
+Public Sub TLFrameOffsets(ByRef rows() As String, ByVal lastState As Long, ByRef starts() As Long)
     Dim state As Long, cursor As Long, prefix As String
     ReDim starts(0 To lastState + 1)
     cursor = 1
@@ -414,11 +428,11 @@ Private Sub RenderScene(ByVal dir As String, ByRef scene As String)
         reuse = False
         Set scratch = Artwork(dir, doc, source, False)
     End If
-    FrameOffsets rows, lastState, starts
+    TLFrameOffsets rows, lastState, starts
     sameFramesAvailable = reuse And mRenderedSteps = lastState And Len(mRenderedScene) > 0
     If sameFramesAvailable Then
         prior = Split(mRenderedScene, vbLf)
-        FrameOffsets prior, lastState, oldStarts
+        TLFrameOffsets prior, lastState, oldStarts
     End If
     ReDim newSimplified(0 To lastState)
     Set page = scratch.Slides(1)
@@ -473,7 +487,7 @@ Private Sub RenderScene(ByVal dir As String, ByRef scene As String)
                 Set shp = originals(z)
                 If Abs(drawWidth - baseWidth(z)) > 0.01 Or Abs(drawHeight - baseHeight(z)) > 0.01 Then
                     If scaled(z) Is Nothing Then
-                        Set scaled(z) = ScaleArtwork(page, shp, dir & "scaled-" & fields(2) & ".png", w * 2, h * 2, simplified(z))
+                        Set scaled(z) = TLScaleArtwork(page, shp, dir & "scaled-" & fields(2) & ".png", w * 2, h * 2, simplified(z))
                     End If
                     Set shp = scaled(z)
                     If drawWidth <> lastW(z) Then shp.Width = drawWidth
@@ -662,7 +676,7 @@ Failed:
     RecordError dir, detail
 End Function
 
-Public Function TLSelectObject(ByVal folder As String, ByVal token As String, ByVal clickIndex As String, ByVal shapeID As String) As Long
+Public Function TLSelectObject(ByVal folder As String, ByVal token As String, ByVal clickIndex As String, ByVal shapeID As String, Optional ByVal forRibbon As String = "") As Long
     Dim dir As String
     On Error GoTo Failed
     dir = SessionPath(folder)
@@ -670,6 +684,8 @@ Public Function TLSelectObject(ByVal folder As String, ByVal token As String, By
     If Len(clickIndex) = 0 Or clickIndex Like "*[!0-9]*" Then Err.Raise 5, , "Invalid timeline state."
     If Len(shapeID) = 0 Or shapeID Like "*[!0-9]*" Then Err.Raise 5, , "Invalid shape."
     TLSelectVisible mInsertTicket, token, CLng(clickIndex), CLng(shapeID)
+    mRibbonShapeID = ""
+    If forRibbon = "ribbon" And shapeID <> "0" Then mRibbonShapeID = shapeID
     TLSelectObject = 1
     Exit Function
 Failed:
@@ -752,10 +768,8 @@ Public Function TLStateKeyboardCommand(ByVal folder As String, ByVal token As St
             shapes.Select
         Case "copy"
             shp.Copy
-            If TLFocusStateCanvas(folder) <> 1 Then Err.Raise 5
         Case "save"
             ActivePresentation.Save
-            If TLFocusStateCanvas(folder) <> 1 Then Err.Raise 5
         Case "undo"
             Application.CommandBars.ExecuteMso "Undo"
         Case "redo"
@@ -810,6 +824,39 @@ Public Function TLIsStateShapeSelected(ByVal folder As String, ByVal shapeID As 
 Finished:
 End Function
 
+Private Sub ReleaseRibbonShape()
+    Dim previous As String
+    previous = mRibbonShapeID
+    mRibbonShapeID = ""
+    If Len(previous) = 0 Then Exit Sub
+    On Error GoTo Finished
+    ' Address the window which lent the selection. Switching documents may
+    ' have already activated a different slide with the same native shape ID.
+    If mInsertWindow Is Nothing Then Exit Sub
+    If Not (mInsertWindow.Presentation Is mInsertDoc) Then Exit Sub
+    If mInsertWindow.View.Slide.SlideID <> mInsertPage Then Exit Sub
+    If mInsertWindow.ActivePane.ViewType <> ppViewSlide Then Exit Sub
+    With mInsertWindow.Selection
+        If .Type <> ppSelectionShapes Then Exit Sub
+        If .ShapeRange.Count <> 1 Then Exit Sub
+        If CStr(.ShapeRange(1).Id) = previous Then .Unselect
+    End With
+Finished:
+End Sub
+
+' A stale release cannot clear a later watch, a text caret or another object.
+Public Function TLReleaseRibbonSelection(ByVal folder As String, ByVal token As String, ByVal clickIndex As String, ByVal shapeID As String) As Long
+    Dim f() As String
+    On Error GoTo Finished
+    If SessionPath(folder) <> mInsertFolder Or shapeID <> mRibbonShapeID Then Exit Function
+    f = Split(mInsertStateRequest, vbTab)
+    If UBound(f) < 1 Then Exit Function
+    If f(0) <> token Or f(1) <> clickIndex Then Exit Function
+    ReleaseRibbonShape
+    TLReleaseRibbonSelection = 1
+Finished:
+End Function
+
 Public Function TLUpdateEntrance(ByVal folder As String, ByVal preset As String) As Long
     Dim dir As String
     On Error GoTo Failed
@@ -823,6 +870,7 @@ Failed:
 End Function
 
 Private Sub ReleaseInsertion()
+    ReleaseRibbonShape
     If Len(mInsertFolder) > 0 Then
         DeleteFile mInsertFolder & "insert-show"
         DeleteFile mInsertFolder & "insert-native-edit"
@@ -1291,6 +1339,24 @@ Private Sub TrackNativeSelection(ByVal sel As Selection)
         SignalNativeSettled
     End If
 Finished:
+End Sub
+
+#If Mac Then
+Public Sub TLPublishPDFResult(ByVal folder As String, ByVal reply As String)
+    Dim dir As String
+    dir = SessionPath(folder)
+    UTF8Text dir & "pdf-result.tmp", reply
+    DeleteFile dir & "pdf-result.tsv"
+    Name dir & "pdf-result.tmp" As dir & "pdf-result.tsv"
+End Sub
+#End If
+
+Public Sub TLPrepareStatePDF(ByVal source As Presentation)
+    If mChangingScene Or mInsertActive Then Err.Raise 5, , "Finish the current timeline edit and export again."
+    If Len(mInsertTicket) = 0 Then Exit Sub
+    If source Is mInsertDoc Then
+        If SyncInsertion(mInsertFolder, False) <> 1 Then Err.Raise 5, , "PowerPoint could not finish the pending timeline edit."
+    End If
 End Sub
 
 Public Sub SFTBeforeNativeSave(ByVal doc As Presentation)

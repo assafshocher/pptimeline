@@ -38,7 +38,7 @@ Public Function QAStateInsertion() As Long
     card.Name = "Inserted card"
     card.Tags.Add "FLOW_FRAME", "8"
     card.Tags.Add "FLOW_OBJECT", "COPIED-ID"
-    card.Tags.Add "SLIDEFLOW_LAYER", "Annotations"
+    card.Tags.Add "QA_CUSTOM_TAG", "Annotations"
     Set existing = page.Shapes.AddShape(msoShapeOval, 90, 185, 30, 30)
     existing.Name = "Pasted with own animation"
     Set e = seq.AddEffect(existing, msoAnimEffectFade, msoAnimateLevelNone, msoAnimTriggerWithPrevious)
@@ -46,7 +46,7 @@ Public Function QAStateInsertion() As Long
     reply = TLInsertFinish(ticket)
     If Left$(reply, 5) <> "WARN" & vbTab Then GoTo Failed
     If TLInsertFinish(ticket) <> "NOCHANGE" Then GoTo Failed
-    If card.Tags("FLOW_FRAME") <> "" Or card.Tags("FLOW_OBJECT") <> "" Or StrComp(card.Tags("SLIDEFLOW_LAYER"), "Annotations", vbTextCompare) <> 0 Then GoTo Failed
+    If card.Tags("FLOW_FRAME") <> "" Or card.Tags("FLOW_OBJECT") <> "" Or StrComp(card.Tags("QA_CUSTOM_TAG"), "Annotations", vbTextCompare) <> 0 Then GoTo Failed
     checkpoint = 14
     scene = TLScene()
     If InsertRow(scene, 0, sentence.Id) <> "" Or InsertRow(scene, 0, card.Id) <> "" Then GoTo Failed

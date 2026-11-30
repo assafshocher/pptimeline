@@ -27,6 +27,8 @@ struct PaletteModes {
                                   background: .white, backgroundImage: nil)
         var chosen: [Int] = []
         var closed = 0
+        var appended = 0
+        ui.onAppend = { appended += 1 }
         ui.onState = {
             chosen.append($0)
             ui.present(scene:scene,state:$0,slideFrame:paper,windowFrame:host)
@@ -55,6 +57,26 @@ struct PaletteModes {
         func readout(_ value: String) -> Bool {
             controls().compactMap { $0 as? NSButton }.contains { $0.toolTip == "Show selected state preview" && $0.title == value }
         }
+        func verifySmallAppend(atWidths widths:[CGFloat]) throws {
+            for width in widths {
+                ui.setGeometry(slideFrame:paper,windowFrame:NSRect(x:0,y:0,width:width,height:host.height))
+                let add = try button("Add state after the last click")
+                guard let row = add.superview else { throw HostError("Missing add button row") }
+                let otherControls = row.subviews.compactMap { $0 as? NSControl }.filter { $0 !== add }
+                try check(row.bounds.contains(add.frame) && otherControls.allSatisfy { !$0.frame.intersects(add.frame) },
+                          "Add State clipped or overlapping another control at window width \(width)")
+                let before = appended
+                try press("Add state after the last click")
+                try check(appended == before + 1, "Add State failed to append once")
+                ui.setBusy(true)
+                try check(!add.isEnabled, "Small Add State should wait for a pending write")
+                _ = add.sendAction(add.action,to:add.target)
+                try check(appended == before + 1, "Busy Add State issued a write")
+                ui.setBusy(false)
+                try check(add.isEnabled, "Add State did not recover after the write")
+            }
+            ui.setGeometry(slideFrame:paper,windowFrame:host)
+        }
         ui.present(scene: scene, state: -1, slideFrame: paper, windowFrame: host)
         let full = bar.frame.height
         try overlay(false, "initial Master")
@@ -70,6 +92,7 @@ struct PaletteModes {
 
         try press("Use compact scrubber")
         let compact = bar.frame.height
+        try verifySmallAppend(atWidths:[214,380,381,1024])
         guard let slider = controls().compactMap({ $0 as? NSSlider }).first else { throw HostError("Missing slider") }
         try check(compact < full && readout("0 / 2"), "Missing compact mode or Start label")
         ui.setBusy(true)
@@ -83,6 +106,7 @@ struct PaletteModes {
 
         try press("Shrink to corner")
         try check(bar.frame.height < compact && readout("M / 2"), "Missing corner mode")
+        try verifySmallAppend(atWidths:[214,321,322,1024])
         try check(!(try button("Previous state")).isEnabled, "Previous should stop at Master")
         try press("Next state")
         try check(readout("0 / 2"), "Next from Master did not reach Start")
@@ -100,6 +124,6 @@ struct PaletteModes {
         try check(panels.allSatisfy { !$0.isVisible }, "Close left a panel on screen")
         try check(closed == 1 && chosen == [1,-1,0,2,-1,0,1,0,-1,2], "Unexpected callbacks")
         try check(!app.isActive && app.keyWindow == nil, "Test took focus")
-        print("PASS: filmstrip -> compact -> corner -> filmstrip, slider, previous/next, Master in every size, and Close. All panels cleared; app stayed inactive.")
+        print("PASS filmstrip, compact and corner controls, including Add State at narrow and full widths, pending writes, navigation and Close.")
     }
 }

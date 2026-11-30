@@ -1,4 +1,4 @@
-# PPTimeline 2.7.3 for PowerPoint on Mac
+# PPTimeline 2.7.4 for PowerPoint on Mac
 
 Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. macOS can also ask to let PPTimeline access data from other apps when it opens PowerPoint’s temporary folder for state previews. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 
@@ -11,7 +11,8 @@ Select **After click 4**, for example. Drag a visible object directly to move it
 | Move an object at Click 4 | Grab the body of the object where you see it and drag. Its artwork follows the pointer. Release to save its new position at Click 4. In an overlap, the front visible object takes the drag. |
 | Add an object at Click 4 | Paste with **⌘V**, use an Insert command, or choose a shape or text box and draw it on the slide. A plain object gets the configured entrance at Click 4. |
 | Remove an object at Click 4 | Click the object in the state canvas and press **Delete**, or right-click it and choose **Delete Here**. If the box also appears later, choose **Only this state** to restore it at the next click where it was visible, or **This and following states** to keep it absent. The earlier clicks keep the object. |
-| Add an authored animation after Click 4 | Use a native **On Click** effect in PowerPoint’s Animations tab, or choose **gear → Add Animation on Click 5…** and pick an effect. It becomes the new Click 5. The old Click 5 becomes Click 6 along with its attached effects. Set its speed, path and other options in PowerPoint’s Animation Pane. |
+| Choose an entrance at Click 4 | Click the object, then choose the entrance in PowerPoint’s **Animations** ribbon. An existing automatic Appear at Click 4 becomes the chosen entrance. The click count stays the same. |
+| Add an emphasis, path, or exit after Click 4 | Choose an **On Click** effect in PowerPoint’s **Animations** ribbon or use **gear → Add Animation…**. The new Click 5 shifts the former Click 5 forward. Adjust the speed and timing in the Animation Pane. |
 | Edit text, resize, or format a shape across the slide | Choose **Master**. PowerPoint’s native text and formatting tools change the underlying shape. |
 
 Open the **gear** in any palette size to set **Drag**, **Create**, and **Delete** defaults. They start at **Animated Motion Path**, **Appear**, and **Disappear**. **Sudden Teleport** jumps to the destination at the current click. Selecting a different entrance or exit applies that preset to subsequent shortcut edits. These choices apply on this Mac. Saved slides keep their native effects. Shimmer is available as an entrance. At **Start**, a drag sets the original position. On an object’s first entrance, a drag sets where it appears.
@@ -30,7 +31,7 @@ For a rectangle, choose **Insert → Shape → Rectangle** in PowerPoint’s men
 
 If the preview still intercepts a drawing tool, choose **gear → Draw with PowerPoint’s Insert Tool**, then draw once with the selected tool. This fallback is available in every palette size. Press **Esc** to cancel. For shapes that need several clicks, such as a freeform outline, draw in **Master**.
 
-A plain click selects the displayed object in the state. Choose **right-click → Select in PowerPoint** to target it in the native ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and press **Esc** to leave the text box and resume state dragging. You can also click empty space or select the same timeline state again. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
+A plain click selects the displayed object for PowerPoint’s Animations ribbon. During text entry the bar shows **PowerPoint edit · Click 1**. Finish typing and press **Esc** to leave the text box and resume state dragging. You can also click empty space or select the same timeline state again. PowerPoint applies native text changes to the source object. A newly pasted or drawn shape without an active text caret returns to the selected state automatically.
 
 ## What you see at a state
 
@@ -46,7 +47,7 @@ These rules apply when moving through states in either direction. **Master** giv
 
 ## Add an animation in PowerPoint
 
-Use PowerPoint’s **Animations** tab or **Animation Pane** as usual. **Start** shows the slide before the first presenter click. Each **On Click** effect adds one numbered state. Effects set to **With Previous** or **After Previous** finish within the same click. With Click 2 selected, adding an **On Click** fade to an existing object creates a new Click 3 and shifts the following clicks. A new **With Previous** or **After Previous** effect can join the selected positive click without adding a stop. When a native edit changes several parts of the sequence and its insertion point is ambiguous, the add-in keeps the order shown in PowerPoint’s Animation Pane.
+Use PowerPoint’s **Animations** tab or **Animation Pane** as usual. **Start** shows the slide before the first presenter click. Each **On Click** effect adds one numbered state. Effects set to **With Previous** or **After Previous** finish within the same click. With Click 2 selected, a new entrance runs on Click 2. Choosing an entrance at **Start** uses Click 1. Adding a new **On Click** emphasis, path, or exit creates Click 3 and shifts the following clicks. A new **With Previous** or **After Previous** effect can join the selected positive click without adding a stop. When a native edit changes several parts of the sequence and its insertion point is ambiguous, the add-in keeps the order shown in PowerPoint’s Animation Pane.
 
 Adding a first entrance to a previously visible object can hide it on earlier clicks, as in PowerPoint playback. The bar updates the click count as effects are added or removed. Selecting a thumbnail renders its current appearance. If you only change the Start setting of an existing effect, PowerPoint can report that edit on the next selection change or Save.
 
@@ -57,16 +58,18 @@ Adding a first entrance to a previously visible object can hide it on earlier cl
 3. Return to **After click 1** and drag the body of the packet to a new spot. Release the pointer to commit that stop to the current slide. The first and last stops stay in place.
 4. Save the presentation normally. Run Slide Show and click twice to play the edited route.
 
+## Export every state to a PDF
+
+Choose **PPTimeline → Export timeline PDF** in PowerPoint and pick a filename. The timeline can be open or closed. Each slide contributes its **Start** page followed by one page per presenter click. **With Previous** and **After Previous** effects settle on the same page. A slide with no clicks contributes one page. Pages with matching artwork are kept when they represent different clicks.
+
+The export uses the open presentation, including unsaved edits. Ordinary text stays selectable and the original slide numbers repeat across that slide’s pages. The export includes hidden slides and tells you before saving if it found any. It also identifies slides where object-triggered branches or effects outside the timeline preview need review. You can cancel before publishing the PDF.
+
 ## Controls
 
 - **Master** gives you PowerPoint’s ordinary slide editor for text, formatting, resizing, animations, and selecting objects. Returning to a numbered state picks up your Master edits.
-- **+ State** adds a click after the last state, starting with the previous layout. Drag any movable object there to give it a new destination. This also works on an ordinary slide with no animations.
+- **+ State** is available in the filmstrip, scrubber and corner counter. It adds a click after the last state, starting with the previous layout. Drag any movable object there to give it a new destination. This also works on an ordinary slide with no animations.
 - The **slider icon** switches the filmstrip to a compact scrubber. The **shrink icon** turns it into a corner counter with back and forward arrows. The **film icon** expands it again.
 - **×** closes the timeline and returns to regular editing. Edits made by completed drags are already part of the slide. PowerPoint’s normal Save or AutoSave controls persistence to disk.
-
-## Layers
-
-In **Master**, select one or more PowerPoint objects and choose **PPTimeline → Assign to layer**. Name the layer. The objects remain individually editable. **Browse layers** lists the members and offers selection, visibility, and stacking controls. Layer visibility affects the whole slide, including during playback.
 
 ## What this version edits
 

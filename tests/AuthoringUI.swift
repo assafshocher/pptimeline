@@ -165,16 +165,18 @@ import AppKit
         try require(moves.count == 3 && moves.last?.2 == CGPoint(x:358,y:99),"A second drag did not start at the confirmed target")
         show(4)
         let actions = ui.actionsMenu(for:front)
-        let animation = try submenu(actions,"Add Animation on Click 5")
-        try require(try submenu(animation,"Motion Path").items.count == 64,"Motion path catalog")
-        try require(try submenu(animation,"Emphasis").items.count == 29,"Emphasis catalog")
-        let exitChoices = try submenu(animation,"Exit")
+        try require(TimelinePresets.destinationClick(for:"entrance",at:0) == 1 &&
+                    TimelinePresets.destinationClick(for:"hide-state",at:4) == 4, "Start entrance or scoped exit destination")
+        let animation = try submenu(actions,"Add Animation")
+        try require(try submenu(animation,"Motion Path · Click 5").items.count == 64,"Motion path catalog")
+        try require(try submenu(animation,"Emphasis · Click 5").items.count == 29,"Emphasis catalog")
+        let exitChoices = try submenu(animation,"Exit · Click 5")
         try require(exitChoices.items.count == 52 && exitChoices.item(withTitle:"Shimmer") == nil,"Unsupported Shimmer exit offered")
-        try perform(try submenu(animation,"Entrance"),"Shimmer")
+        try perform(try submenu(animation,"Entrance · Click 4"),"Shimmer")
         try perform(exitChoices,"Fold")
         try require(added.map { $0.3 } == [52,53] && added.map { $0.2 } == ["entrance","exit"],"Filtering Shimmer changed adjacent native preset IDs")
         added.removeAll()
-        try perform(try submenu(animation,"Emphasis"),"Grow/Shrink")
+        try perform(try submenu(animation,"Emphasis · Click 5"),"Grow/Shrink")
         try require(added.count == 1 && added[0].0 == 4 && added[0].1 == front.key && added[0].2 == "effect" && added[0].3 == 59,"Add animation anchor or preset")
         try perform(ui.toolsMenu(),"Delete at This Click…")
         if let scopeFailure { throw scopeFailure }
@@ -199,7 +201,7 @@ import AppKit
 
         // An old open menu is harmless if selection, slide, or state moved.
         show(0)
-        try perform(try submenu(animation,"Emphasis"),"Spin")
+        try perform(try submenu(animation,"Emphasis · Click 5"),"Spin")
         try require(added.count == 1,"Stale menu targeted a different state")
         try require(try submenu(ui.toolsMenu(),"Select Object").items.map(\.title) == ["Lower"],"An invisible shape was offered")
         try require(ui.toolsMenu().item(withTitle:"Delete at This Click…")?.isEnabled == false,"Delete would erase a shape at Start")
@@ -285,7 +287,8 @@ import AppKit
         try perform(try submenu(ui.toolsMenu(),"Select Object"),"Lower")
         try require(ui.keyboardDeleteTarget == nil && clearedNative == 1,"An indirect selection left its previous native object exposed")
         show(0); try clickFront()
-        try require(ui.keyboardDeleteTarget == nil,"Start intercepted a native Delete")
+        try require(ui.keyboardSelectionTarget?.key == back.key && ui.keyboardDeleteTarget == nil,
+                    "Start did not target the visible shape independently of scoped deletion")
         // An individual shape export can show its source appearance even when
         // the numbered frame already shows the settled result of an animation.
         // A drag must never replace unrelated parts of the frame with those sprites.

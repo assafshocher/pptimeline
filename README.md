@@ -2,14 +2,16 @@
 
 Edit a PowerPoint slide as it looks **after a presenter click**. Drag a visible object at Click 2 and PPTimeline writes the destination into the slide’s native animation sequence. Return to Start or Click 1 to see the earlier position. The saved deck plays in PowerPoint without the add-in.
 
-The **PPTimeline** tab also organizes individually editable shapes into named layers. **Master** opens the ordinary slide editor. The filmstrip, scrubber and corner counter give you three ways to navigate the same click sequence.
+**Master** opens the ordinary slide editor. The filmstrip, scrubber and corner counter give you three ways to navigate the same click sequence.
+
+Choose **PPTimeline → Export timeline PDF** to share a static page for Start and for each presenter click, in slide order. Open the timeline to add states, edit a motion path by dragging, and apply an entrance at the selected click with PowerPoint’s Animations ribbon.
 
 ## Get started
 
 | Platform | Edition | Instructions |
 | --- | --- | --- |
 | Windows desktop PowerPoint | PPTimeline preview · .NET Framework 4.8+ | [Install and use the Windows edition](docs/windows-guide.md) |
-| PowerPoint on Mac | PPTimeline 2.7.3 · Apple silicon and Intel | [Mac guide](docs/mac-guide.md) · [Mac verification](docs/mac-verification.md) |
+| PowerPoint on Mac | PPTimeline 2.7.4 · Apple silicon and Intel | [Mac guide](docs/mac-guide.md) · [Mac verification](docs/mac-verification.md) |
 
 On Mac, select **After click 1** and paste a new object with **⌘V** to give it an entrance on that click. For a rectangle or text box, choose the tool in PowerPoint and draw on the slide. If the timeline doesn’t recognize that tool, use **gear → Draw with PowerPoint’s Insert Tool** to pass the next gesture to PowerPoint.
 

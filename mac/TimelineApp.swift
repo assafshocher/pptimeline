@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct TimelineItem {
     let key: String
@@ -529,10 +530,8 @@ private func fourCC(_ value: String) -> UInt32 {
 enum PowerPointCall {
     static let bundle = "com.microsoft.Powerpoint"
     enum Collection { case effects, shapes }
-    // Count native elements without invoking a macro on the editor's input stack.
-    static func countEvent(_ collection:Collection,processIdentifier:pid_t) throws -> NSAppleEventDescriptor {
+    private static func propertyPath(_ path:[String]) throws -> NSAppleEventDescriptor {
         var container = NSAppleEventDescriptor.null()
-        let path = collection == .shapes ? ["AAWn","pVEW","pSLD"] : ["AAWn","pVEW","pSLD","pSTL","tMSQ"]
         for property in path {
             let record = NSAppleEventDescriptor.record()
             record.setDescriptor(NSAppleEventDescriptor(typeCode:fourCC("prop")),forKeyword:fourCC("want"))
@@ -540,10 +539,26 @@ enum PowerPointCall {
             record.setDescriptor(NSAppleEventDescriptor(typeCode:fourCC(property)),forKeyword:fourCC("seld"))
             record.setDescriptor(container,forKeyword:fourCC("from"))
             guard let specifier = record.coerce(toDescriptorType:fourCC("obj ")) else {
-                throw HostError("Could not read the animation sequence.")
+                throw HostError("Could not address the active PowerPoint document.")
             }
             container = specifier
         }
+        return container
+    }
+    static func activeDocument(processIdentifier:pid_t) throws -> String {
+        let event = NSAppleEventDescriptor(eventClass:fourCC("core"),eventID:fourCC("getd"),
+            targetDescriptor:NSAppleEventDescriptor(processIdentifier:processIdentifier),returnID:-1,transactionID:0)
+        event.setParam(try propertyPath(["AAPr","fNam"]),forKeyword:fourCC("----"))
+        let reply = try event.sendEvent(options:[.waitForReply,.neverInteract],timeout:5)
+        guard (reply.paramDescriptor(forKeyword:fourCC("errn"))?.int32Value ?? 0) == 0,
+              let name = reply.paramDescriptor(forKeyword:fourCC("----"))?.stringValue, !name.isEmpty else {
+            throw HostError("Open a presentation in PowerPoint before exporting.")
+        }
+        return name
+    }
+    // Count native elements without invoking a macro on the editor's input stack.
+    static func countEvent(_ collection:Collection,processIdentifier:pid_t) throws -> NSAppleEventDescriptor {
+        let container = try propertyPath(collection == .shapes ? ["AAWn","pVEW","pSLD"] : ["AAWn","pVEW","pSLD","pSTL","tMSQ"])
         let event = NSAppleEventDescriptor(eventClass:fourCC("core"),eventID:fourCC("cnte"),
             targetDescriptor:NSAppleEventDescriptor(processIdentifier:processIdentifier),returnID:-1,transactionID:0)
         event.setParam(container,forKeyword:fourCC("----"))
@@ -600,6 +615,76 @@ struct ReadyFrame {
     let steps: NativeSteps
 }
 
+struct StatePDF {
+    let directory:URL
+    let url:URL
+    let pages:Int
+    let warnings:String
+
+    static func read(record:String,in folder:URL,status:Int) throws -> StatePDF {
+        let parts = record.components(separatedBy:"\t")
+        if parts.first == "ERROR" { throw HostError(parts.dropFirst().joined(separator:" ")) }
+        guard status == 1, parts.count == 4, parts[0] == "OK", let pages = Int(parts[2]), pages > 0,
+              parts[1].hasPrefix("PPTimeline-PDF-"), (15...100).contains(parts[1].count),
+              parts[1].utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }) else {
+            throw HostError("PowerPoint did not return a valid PDF export result.")
+        }
+        let directory = folder.appendingPathComponent(parts[1],isDirectory:true)
+        let attributes = try directory.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard attributes.isDirectory == true, attributes.isSymbolicLink != true else {
+            throw HostError("PowerPoint returned an invalid export folder.")
+        }
+        let result = StatePDF(directory:directory,url:directory.appendingPathComponent("states.pdf"),pages:pages,warnings:parts[3])
+        do {
+            let pdf = try result.url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+            guard pdf.isRegularFile == true, pdf.isSymbolicLink != true else { throw HostError("The exported PDF is missing.") }
+            let handle = try FileHandle(forReadingFrom:result.url)
+            defer { try? handle.close() }
+            guard try handle.read(upToCount:5) == Data("%PDF-".utf8) else { throw HostError("PowerPoint returned an incomplete PDF.") }
+            return result
+        } catch { result.discard(); throw error }
+    }
+    func discard() { try? FileManager.default.removeItem(at:directory) }
+}
+
+struct PDFDestination {
+    let url:URL
+    private let original:Fingerprint?
+    private struct Fingerprint:Equatable {
+        let device:dev_t
+        let inode:ino_t
+        let size:off_t
+        let seconds:Int
+        let nanoseconds:Int
+    }
+    private static func fingerprint(_ url:URL) throws -> Fingerprint? {
+        var entry = stat()
+        guard lstat(url.path,&entry) == 0 else {
+            if errno == ENOENT { return nil }
+            throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno))
+        }
+        guard entry.st_mode & S_IFMT == S_IFREG else { throw HostError("Choose a regular PDF file as the destination.") }
+        return Fingerprint(device:entry.st_dev,inode:entry.st_ino,size:entry.st_size,
+                           seconds:entry.st_mtimespec.tv_sec,nanoseconds:entry.st_mtimespec.tv_nsec)
+    }
+    init(_ url:URL) throws {
+        self.url = url
+        original = try Self.fingerprint(url)
+    }
+    func publish(_ pdf:StatePDF) throws {
+        let fm = FileManager.default
+        let staging = try fm.url(for:.itemReplacementDirectory,in:.userDomainMask,appropriateFor:url,create:true)
+        defer { try? fm.removeItem(at:staging) }
+        let copy = staging.appendingPathComponent("Timeline.pdf")
+        try fm.copyItem(at:pdf.url,to:copy)
+        guard try Self.fingerprint(url) == original else {
+            throw HostError("The destination changed after it was chosen. Export again to choose the current file.")
+        }
+        if original == nil { try fm.moveItem(at:copy,to:url) }
+        else { _ = try fm.replaceItemAt(url,withItemAt:copy) }
+    }
+}
+
 final class PowerPointBridge {
     struct EditResult {
         let changed: Bool
@@ -610,6 +695,7 @@ final class PowerPointBridge {
     let folder: URL
     // Owned by the controller's serial PowerPoint queue, including during cancellation.
     private(set) var watching = false
+    private var followingSteps = false
     private let runMacro:(String,[String],TimeInterval) throws -> Int
     init(folder:URL,runMacro:@escaping (String,[String],TimeInterval) throws -> Int) {
         self.folder = folder
@@ -627,7 +713,10 @@ final class PowerPointBridge {
             try PowerPointCall.macro(name,args,timeout:timeout,processIdentifier:processIdentifier)
         }
     }
-    func cleanup() { try? FileManager.default.removeItem(at:folder) }
+    func cleanup() {
+        if followingSteps { _ = try? invoke("TLLiveStop",timeout:2); followingSteps = false }
+        try? FileManager.default.removeItem(at:folder)
+    }
 
     private func invoke(_ name:String,timeout:TimeInterval) throws -> Int {
         try runMacro(name,[folder.path],timeout)
@@ -715,11 +804,17 @@ final class PowerPointBridge {
         }
         return refreshed
     }
-    func selectObject(scene:TimelineScene,state:Int,item:TimelineItem?) throws {
+    func selectObject(scene:TimelineScene,state:Int,item:TimelineItem?,forRibbon:Bool = false) throws {
         guard watching else { throw HostError("Choose a timeline state to select its object in PowerPoint.") }
-        guard try runMacro("TLSelectObject",[folder.path,scene.token,String(state),item?.key ?? "0"],5) == 1 else {
+        var args = [folder.path,scene.token,String(state),item?.key ?? "0"]
+        if forRibbon { args.append("ribbon") }
+        guard try runMacro("TLSelectObject",args,5) == 1 else {
             throw HostError(failureText("PowerPoint could not select this object."))
         }
+    }
+    func releaseRibbonSelection(token:String,state:Int,id:String) {
+        guard watching else { return }
+        _ = try? runMacro("TLReleaseRibbonSelection",[folder.path,token,String(state),id],2)
     }
     func protectStateSelection() -> Bool {
         watching && (try? invoke("TLFocusStateCanvas",timeout:2)) == 1
@@ -765,10 +860,19 @@ final class PowerPointBridge {
             throw HostError("The active timeline state changed.")
         }
     }
+    func exportPDF(document:String) throws -> StatePDF {
+        let resultFile = folder.appendingPathComponent("pdf-result.tsv")
+        if FileManager.default.fileExists(atPath:resultFile.path) { try FileManager.default.removeItem(at:resultFile) }
+        defer { try? FileManager.default.removeItem(at:resultFile) }
+        let status = try runMacro("TLExportPDFForMac",[folder.path,document],3600)
+        return try StatePDF.read(record:readUTF8(resultFile),in:folder,status:status)
+    }
+
     func startNativeSteps() throws {
         guard try invoke("TLLiveSteps",timeout:5) == 1 else {
             throw HostError(failureText("PowerPoint could not follow the slide’s native animations."))
         }
+        followingSteps = true
     }
 
     func nativeSteps() -> NativeStepStatus? {
@@ -1057,6 +1161,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     private var hostProcess: NSRunningApplication?
     private let deleteTap = PowerPointDeleteTap()
     private var deleteTicket = UUID()
+    private var ribbonSelection: (token:String,state:Int,id:String)?
     private var selectionInputCount = 0
     private var typingSelection: UUID?
     private var request = UUID()
@@ -1086,6 +1191,12 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     private var started = false
     private var prepared = false
     private var closing = false
+    private var pdfPending = false
+    private var pdfActive = false
+    private var pdfOnly = false
+    private var expectedPDFDocument:String?
+    private var pdfPicker:NSSavePanel?
+    private var pdfProgress:NSPanel?
     private var systemQuitRequested = false
     private var wasForeground = false
     private var lastDisplayedFrame: CGRect {
@@ -1281,15 +1392,24 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         }
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        if urls.contains(where: {
-            let scheme = $0.scheme?.lowercased()
-            return (scheme == "pptimeline" || scheme == "slideflow-timeline") && $0.host?.lowercased() == "open"
-        }) {
-            DispatchQueue.main.async { self.reopen() }
+        for url in urls {
+            guard ["pptimeline","slideflow-timeline"].contains(url.scheme?.lowercased() ?? "") else { continue }
+            switch url.host?.lowercased() {
+            case "export-pdf":
+                if pdfPending || pdfActive { pdfPicker?.makeKeyAndOrderFront(nil); continue }
+                pdfOnly = !prepared
+                pdfPending = true
+                expectedPDFDocument = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first { $0.name == "document" }?.value
+                if prepared { beginRequestedPDF() }
+                else if started && !working { start() }
+            case "open":
+                if !pdfActive && !pdfPending { DispatchQueue.main.async { self.reopen() } }
+            default: break
+            }
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows flag:Bool) -> Bool {
-        reopen()
+        if !pdfPending && !pdfActive { reopen() }
         return true
     }
     private func reopen() {
@@ -1312,7 +1432,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         guard !working, !closing else { return }
         started = true
         working = true
-        setMessage("Connecting to PowerPoint…")
+        if !pdfOnly { setMessage("Connecting to PowerPoint…") }
         // PowerPoint's support installer addresses the primary application. Bind all
         // subsequent events and overlays to this same process for this session.
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier:PowerPointCall.bundle)
@@ -1360,7 +1480,10 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     guard !self.closing else { return }
                     self.working = false
-                    self.setMessage(self.readable(error))
+                    if self.pdfPending {
+                        self.pdfPending = false
+                        self.finishPDF(error:error)
+                    } else { self.setMessage(self.readable(error)) }
                 }
             }
         }
@@ -1409,7 +1532,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     }
 
     private func checkMarkers() {
-        guard prepared, !closing, !working, let bridge else { return }
+        guard !pdfActive, prepared, !closing, !working, let bridge else { return }
         if let notice = bridge.takeAnimationNotice() { ui.showNotice(notice) }
         // A marker may outlive the event which wrote it. The live record
         // identifies the slide and distinguishes an unarmed watch from a
@@ -1499,6 +1622,8 @@ final class TimelineController: NSObject, NSApplicationDelegate {
 
     private func tick() {
         guard prepared, !closing, let bridge else { return }
+        if pdfPending { beginRequestedPDF(); return }
+        if pdfActive { return }
         inspectDrawingKeyboard()
         guard let app = ppt else { terminate(); return }
         guard foreground else {
@@ -1826,13 +1951,23 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     private func invalidateDeleteKey() {
         deleteTicket = UUID()
         deleteTap.disarm()
+        if let previous = ribbonSelection, let bridge {
+            ribbonSelection = nil
+            operations.async {
+                bridge.releaseRibbonSelection(token:previous.token,state:previous.state,id:previous.id)
+            }
+        }
     }
 
     private func selectionCommand(state:Int,item:TimelineItem,command:String,text:String) {
         guard !working, !closing, !nativeEditing, current == state,
-              renderedState == state, ui.keyboardDeleteTarget?.key == item.key,
+              renderedState == state, ui.keyboardSelectionTarget?.key == item.key,
               let scene, let bridge, foreground else { return }
         let deleting = command == "backspace" || command == "forwardDelete"
+        if (deleting || command == "cut") && state == 0 && typingSelection != deleteTicket {
+            ui.showNotice("Choose a numbered click to give this object an exit, or delete it in Master.")
+            return
+        }
         if deleting, typingSelection != deleteTicket {
             ui.requestKeyboardDelete(state:state,item:item)
             return
@@ -1901,7 +2036,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         let ticket = request
         let selection = deleteTicket
         var protect = !explicitNative
-        if !explicitNative, state > 0, let item, item.movable, let window = attachedWindowID, let app = ppt {
+        if !explicitNative, state >= 0, let item, item.movable, let window = attachedWindowID, let app = ppt {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(ax,0.05)
             let valid = { [weak self] in
@@ -1912,7 +2047,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                     self.attachedWindowID == window && self.liveStatus != .showing && NSEvent.pressedMouseButtons == 0 &&
                     NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
             }
-            let attached = deleteTap.arm(pid:app.processIdentifier,valid:{
+            let attached = state > 0 && deleteTap.arm(pid:app.processIdentifier,valid:{
                 valid() && !bridge.hasMarker("insert-native-caret") && bridge.nativeEdit != .text && !nativeTextFieldHasFocus(ax) &&
                     PowerPointWindow.visible(for:app,attachedTo:window)?.id == window
             },choose:{ [weak self] cut in
@@ -1940,23 +2075,32 @@ final class TimelineController: NSObject, NSApplicationDelegate {
             },invalidate:{ [weak self] in
                 if self?.deleteTicket == selection { self?.ui.invalidateKeyboardDeleteSelection() }
             })
-            protect = !attached
-            if !attached, !ui.takeSelectionKeys() {
+            if attached {
+                protect = false
+            } else if ui.takeSelectionKeys() {
+                // The state surface owns typing and Delete while the native
+                // shape remains selected for PowerPoint's Animations ribbon.
+                ribbonSelection = (scene.token,state,item.key)
+                protect = false
+            } else {
                 ui.showNotice("Click the object to focus the state canvas, or right-click it and choose Delete Here.")
             }
         }
         let onlyInTimeline = protect
+        let localKeyboard = ribbonSelection != nil
         operations.async {
             guard DispatchQueue.main.sync(execute:{
                 self.deleteTicket == selection && self.request == ticket && !self.working && !self.closing && !self.nativeEditing &&
                 self.current == state && self.scene?.token == scene.token && self.foreground
             }) else { return }
             do {
-                if onlyInTimeline {
+                // Focus can leave between mouse-up and the queued VBA call.
+                let lostKeyboard = localKeyboard && !DispatchQueue.main.sync { self.ui.ownsSelectionKeys }
+                if onlyInTimeline || lostKeyboard {
                     guard bridge.protectStateSelection() else {
                         throw HostError("PowerPoint still has keyboard focus. Use Delete Here to remove the object at this click.")
                     }
-                } else { try bridge.selectObject(scene:scene,state:state,item:item) }
+                } else { try bridge.selectObject(scene:scene,state:state,item:item,forRibbon:localKeyboard) }
             }
             catch {
                 DispatchQueue.main.async {
@@ -2053,7 +2197,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                     try bridge.author(scene:oldScene,state:state,item:item,kind:kind,preset:preset)
                     guard requested() else { return nil }
                     resultScene = try bridge.scene()
-                    target = kind.hasPrefix("hide") ? state : state + 1
+                    target = TimelinePresets.destinationClick(for:kind,at:state)
                     cached = false
                 }
                 guard requested() else { return nil }
@@ -2228,6 +2372,149 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func beginRequestedPDF() {
+        guard pdfPending, prepared, !working, !closing, !ui.hasStateDrag, let bridge, let app=ppt else { return }
+        pdfPending = false
+        pdfActive = true
+        let hint = expectedPDFDocument
+        let pid = app.processIdentifier
+        operations.async {
+            let result = Result { () throws -> String in
+                let document = try PowerPointCall.activeDocument(processIdentifier:pid)
+                if let hint, hint != document { throw HostError("The active presentation changed. Choose Export timeline PDF in the presentation you want.") }
+                return document
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let doc): self.choosePDFDestination(document:doc,bridge:bridge,pid:pid)
+                case .failure(let error): self.finishPDF(error:error)
+                }
+            }
+        }
+    }
+
+    private func choosePDFDestination(document:String,bridge:PowerPointBridge,pid:pid_t) {
+        guard !systemQuitRequested else { finishPDF(); return }
+        let picker = NSSavePanel()
+        pdfPicker = picker
+        let remote = URL(string:document)
+        let source = document.hasPrefix("/") ? URL(fileURLWithPath:document) : (remote?.scheme == nil ? nil : remote)
+        let name = source?.lastPathComponent ?? (document as NSString).lastPathComponent
+        picker.title = "Export timeline PDF"
+        picker.message = "Save the states of “" + name + "” as PDF pages."
+        picker.nameFieldStringValue = (name as NSString).deletingPathExtension + " - Timeline.pdf"
+        picker.allowedContentTypes = [.pdf]
+        picker.canCreateDirectories = true
+        if source?.isFileURL == true { picker.directoryURL = source?.deletingLastPathComponent() }
+        NSApp.activate(ignoringOtherApps:true)
+        picker.begin { response in
+            self.pdfPicker = nil
+            guard response == .OK, let url = picker.url, !self.systemQuitRequested else { self.finishPDF(); return }
+            let hasAccess = url.startAccessingSecurityScopedResource()
+            let destination:PDFDestination
+            do { destination = try PDFDestination(url) }
+            catch {
+                if hasAccess { url.stopAccessingSecurityScopedResource() }
+                self.finishPDF(error:error)
+                return
+            }
+            self.showPDFProgress(name:name)
+            self.ui.setBusy(true)
+            self.operations.async {
+                let result = Result { try bridge.exportPDF(document:document) }
+                DispatchQueue.main.async {
+                    self.pdfProgress?.orderOut(nil)
+                    self.pdfProgress = nil
+                    switch result {
+                    case .failure(let error):
+                        if hasAccess { url.stopAccessingSecurityScopedResource() }
+                        self.finishPDF(error:error)
+                    case .success(let pdf):
+                        let approved = !self.systemQuitRequested && self.confirmPDF(pdf,name:name)
+                        self.operations.async {
+                            defer { pdf.discard() }
+                            let publication = Result { () throws -> Void in
+                                guard approved else { return }
+                                guard try PowerPointCall.activeDocument(processIdentifier:pid) == document else {
+                                    throw HostError("The active presentation changed before publication. Export again from the intended presentation.")
+                                }
+                                try destination.publish(pdf)
+                            }
+                            DispatchQueue.main.async {
+                                if hasAccess { url.stopAccessingSecurityScopedResource() }
+                                do { try publication.get(); self.finishPDF() }
+                                catch { self.finishPDF(error:error) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func showPDFProgress(name:String) {
+        let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:340,height:58),styleMask:[.titled,.nonactivatingPanel],
+                            backing:.buffered,defer:false)
+        panel.title = "Export timeline PDF"
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        let spinner = NSProgressIndicator(frame:NSRect(x:14,y:19,width:20,height:20))
+        spinner.style = .spinning
+        spinner.startAnimation(nil)
+        let label = NSTextField(labelWithString:"Exporting " + name + "…")
+        label.frame = NSRect(x:45,y:18,width:280,height:21)
+        label.lineBreakMode = .byTruncatingMiddle
+        panel.contentView?.addSubview(spinner)
+        panel.contentView?.addSubview(label)
+        panel.center()
+        panel.orderFrontRegardless()
+        pdfProgress = panel
+    }
+
+    private func confirmPDF(_ pdf:StatePDF,name:String) -> Bool {
+        guard !pdf.warnings.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save the " + String(pdf.pages) + "-page PDF for “" + name + "”?"
+        if pdf.warnings.count < 550 && pdf.warnings.split(separator:"\n").count < 9 {
+            alert.informativeText = pdf.warnings
+        } else {
+            alert.informativeText = "Review these pages before saving."
+            let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:420,height:155))
+            scroll.hasVerticalScroller = true
+            scroll.borderType = .bezelBorder
+            let text = NSTextView(frame:NSRect(origin:.zero,size:scroll.contentSize))
+            text.isEditable = false
+            text.isVerticallyResizable = true
+            text.textContainer?.widthTracksTextView = true
+            text.font = .systemFont(ofSize:NSFont.smallSystemFontSize)
+            text.string = pdf.warnings
+            scroll.documentView = text
+            alert.accessoryView = scroll
+        }
+        alert.addButton(withTitle:"Save PDF")
+        alert.addButton(withTitle:"Cancel")
+        alert.alertStyle = .warning
+        NSApp.activate(ignoringOtherApps:true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func finishPDF(error:Error? = nil) {
+        pdfActive = false
+        expectedPDFDocument = nil
+        ui.setBusy(false)
+        if let error, !systemQuitRequested {
+            let alert = NSAlert()
+            alert.messageText = "The timeline PDF could not be saved."
+            alert.informativeText = readable(error)
+            alert.addButton(withTitle:"OK")
+            NSApp.activate(ignoringOtherApps:true)
+            alert.runModal()
+        }
+        if pdfOnly || systemQuitRequested { pdfOnly = false; close(); return }
+        if NSApp.isActive { NSApp.deactivate(); _ = ppt?.activate(options:[]) }
+        tick()
+    }
+
     private func setMessage(_ text:String) {
         if prepared, !foreground { ui.hide(); return }
         ui.showMessage(text,windowFrame:lastDisplayedFrame)
@@ -2242,6 +2529,10 @@ final class TimelineController: NSObject, NSApplicationDelegate {
     }
     private func close() {
         guard !closing else { return }
+        if pdfActive {
+            if systemQuitRequested { pdfPicker?.cancel(nil) }
+            return
+        }
         let ticket = UUID()
         request = ticket
         working = true

@@ -147,3 +147,95 @@ Failed:
     TLInsertEnd ticket
     QA26Author = -check
 End Function
+
+Public Function QA28CurrentEntrance() As Long
+    Dim page As Slide, original As Slide, seq As Sequence, markers(1 To 3) As Shape
+    Dim target As Shape, made As Shape, trailing As Shape, fx As Effect, anchor As Effect, tail As Effect
+    Dim added As Effect, i As Long, check As Long, count As Long, reply As String, ticket As String, md As Variant
+    On Error GoTo Failed
+    If ActivePresentation.Name <> "State-Author-QA.pptx" Then Exit Function
+    check = 1
+    Set original = ActiveWindow.View.Slide
+    Set page = ActivePresentation.Slides.Add(ActivePresentation.Slides.Count + 1, ppLayoutBlank)
+    ActiveWindow.View.GotoSlide page.SlideIndex
+    Set seq = page.TimeLine.MainSequence
+    Set target = page.Shapes.AddShape(msoShapeRectangle, 100, 60, 44, 30)
+    Set trailing = page.Shapes.AddShape(msoShapeOval, 220, 200, 40, 40)
+    For i = 1 To 3
+        Set markers(i) = page.Shapes.AddShape(msoShapeOval, 20 * i, 60, 12, 12)
+        Set fx = seq.AddEffect(markers(i), msoAnimEffectAppear, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+        If i = 2 Then Set tail = seq.AddEffect(trailing, msoAnimEffectSpin, msoAnimateLevelNone, msoAnimTriggerAfterPrevious)
+    Next i
+    check = 10
+    reply = TLAuthor(Args(2, target.Id, "entrance", msoAnimEffectFade))
+    If reply <> "OK" Then GoTo Failed
+    If ClickFor(seq, target.Id, msoAnimEffectFade, False) <> 2 Or ClickFor(seq, markers(3).Id, msoAnimEffectAppear, False) <> 3 Then GoTo Failed
+    If ItemInfo(1, target.Id) <> "" Or ItemInfo(2, target.Id) = "" Then GoTo Failed
+    count = seq.Count
+    check = 20
+    ' Replacing a click anchor keeps its following After Previous effect on that click.
+    reply = TLAuthor(Args(2, markers(2).Id, "entrance", msoAnimEffectWipe))
+    If reply <> "OK" Or seq.Count <> count Then GoTo Failed
+    If ClickFor(seq, markers(2).Id, msoAnimEffectWipe, False) <> 2 Or ClickFor(seq, trailing.Id, msoAnimEffectSpin, False) <> 2 Then GoTo Failed
+    If seq(2).Timing.TriggerType <> msoAnimTriggerOnPageClick Or tail.Timing.TriggerType <> msoAnimTriggerAfterPrevious Then GoTo Failed
+    check = 30
+    ticket = TLInsertStart(TLStamp(), 2, msoAnimEffectAppear)
+    If Left$(ticket, 5) = "ERROR" Then GoTo Failed
+    Set made = page.Shapes.AddShape(msoShapeRectangle, 280, 150, 48, 38)
+    If TLInsertFinish(ticket) <> "OK" Then GoTo Failed
+    count = seq.Count
+    Set added = seq.AddEffect(made, msoAnimEffectFly, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    added.Timing.Duration = 0.75
+    reply = TLTrackNativeAnimation(ticket, page)
+    If reply <> "" Or seq.Count <> count Then GoTo Failed
+    If ClickFor(seq, made.Id, msoAnimEffectAppear, False) <> -1 Or ClickFor(seq, made.Id, msoAnimEffectFly, False) <> 2 Then GoTo Failed
+    If Abs(added.Timing.Duration - 0.75) > 0.01 Then GoTo Failed
+    md = Split(TLStepMetadata(ActivePresentation, page), vbTab)
+    If md(3) <> "3" Or md(5) <> "2" Then GoTo Failed
+    check = 40
+    ' The standalone ribbon gallery can replace a click's anchor without changing the count.
+    Set anchor = seq(2)
+    Set added = seq.AddEffect(markers(2), msoAnimEffectFly, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    added.MoveBefore anchor
+    anchor.Delete
+    reply = TLTrackNativeAnimation(ticket, page)
+    md = Split(TLStepMetadata(ActivePresentation, page), vbTab)
+    If reply <> "" Or md(3) <> "3" Or md(5) <> "2" Then GoTo Failed
+    check = 45
+    ' Re-styling an earlier click in place preserves its timing; subsequent
+    ' additions must still target the click currently open in the timeline.
+    Set anchor = seq(1)
+    Set added = seq.AddEffect(markers(1), msoAnimEffectFade, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    added.MoveBefore anchor
+    anchor.Delete
+    If TLTrackNativeAnimation(ticket, page) <> "" Then GoTo Failed
+    md = Split(TLStepMetadata(ActivePresentation, page), vbTab)
+    If md(3) <> "3" Or md(5) <> "2" Or ClickFor(seq, markers(1).Id, msoAnimEffectFade, False) <> 1 Then GoTo Failed
+    check = 50
+    Set added = seq.AddEffect(markers(1), msoAnimEffectWipe, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    reply = TLTrackNativeAnimation(ticket, page)
+    If reply <> "" Then GoTo Failed
+    If ClickFor(seq, markers(1).Id, msoAnimEffectFade, False) <> 1 Or ClickFor(seq, markers(1).Id, msoAnimEffectWipe, False) <> 2 Then GoTo Failed
+    If ClickFor(seq, markers(3).Id, msoAnimEffectAppear, False) <> 3 Then GoTo Failed
+    check = 55
+    ' A native gallery can append several entrance effects in one edit.
+    Set added = seq.AddEffect(markers(1), msoAnimEffectZoom, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    Set fx = seq.AddEffect(trailing, msoAnimEffectFly, msoAnimateLevelNone, msoAnimTriggerAfterPrevious)
+    If TLTrackNativeAnimation(ticket, page) <> "" Then GoTo Failed
+    If ClickFor(seq, markers(1).Id, msoAnimEffectZoom, False) <> 2 Or ClickFor(seq, trailing.Id, msoAnimEffectFly, False) <> 2 Then GoTo Failed
+    If fx.Timing.TriggerType <> msoAnimTriggerAfterPrevious Then GoTo Failed
+    check = 60
+    Set added = seq.AddEffect(target, msoAnimEffectSpin, msoAnimateLevelNone, msoAnimTriggerOnPageClick)
+    If TLTrackNativeAnimation(ticket, page) <> "" Then GoTo Failed
+    If ClickFor(seq, target.Id, msoAnimEffectSpin, False) <> 3 Or ClickFor(seq, markers(3).Id, msoAnimEffectAppear, False) <> 4 Then GoTo Failed
+    TLInsertEnd ticket
+    check = 70
+    reply = TLAuthor(Args(0, trailing.Id, "entrance", msoAnimEffectZoom))
+    If reply <> "OK" Or ClickFor(seq, trailing.Id, msoAnimEffectZoom, False) <> 1 Then GoTo Failed
+    QA28CurrentEntrance = 1
+    ActiveWindow.View.GotoSlide original.SlideIndex
+    Exit Function
+Failed:
+    TLInsertEnd ticket
+    QA28CurrentEntrance = -check
+End Function

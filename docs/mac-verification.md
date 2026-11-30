@@ -1,5 +1,11 @@
 # Mac interaction verification
 
+## Checks in 2.7.4
+
+Clicking the normal **Blinds** entrance in the installed Animations ribbon replaced a text box’s automatic Appear at Click 2. The deck retained three clicks. Delete still offered the state scope after using the ribbon. The **+** button in the corner counter appended Click 4. The native animation regression also covered replacing an automatic Appear at the active click, preserving the existing click anchor and its After Previous tail, adding another entrance without shifting later clicks, inserting a new On Click emphasis, and adding the first entrance from Start.
+
+Using the installed **PPTimeline → Export timeline PDF** command on a three-slide PowerPoint fixture produced five PDF pages. The Save panel suggested the presentation folder and the export identified one hidden slide before writing the PDF. A text extractor verified the static slide, each entrance and exit, and the hidden final slide. The original slide numbers read **7, 8, 8, 8, 9**, including the inline field on each build of slide 8. Pixel checks placed a green packet at its start on pages 2 and 3 and at its motion-path endpoint on page 4. The source kept its slide and effect counts, base position, hidden flag, and saved status.
+
 ## Checks in 2.7.3
 
 On a disposable three-click slide, an oval covered a fixed patch of the slide in Master and left it white at Click 1. Screen sampling started before each gesture and continued through release and the subsequent redraw.
