@@ -4,21 +4,21 @@ Option Explicit
 Public Sub SFTShowTimeline(ByVal control As IRibbonControl)
     On Error GoTo Failed
 #If Mac Then
-    ActivePresentation.FollowHyperlink "slideflow-timeline://open"
+    ActivePresentation.FollowHyperlink "pptimeline://open"
 #Else
     Dim installRoot As String, executable As String
     installRoot = Environ$("LOCALAPPDATA")
     If Len(installRoot) = 0 Then GoTo Failed
-    executable = installRoot & "\Cueweave\Cueweave.exe"
+    executable = installRoot & "\PPTimeline\PPTimeline.exe"
     If Len(Dir$(executable)) = 0 Then GoTo Failed
     Shell Chr$(34) & executable & Chr$(34), vbNormalNoFocus
 #End If
     Exit Sub
 Failed:
 #If Mac Then
-    MsgBox "Open SlideFlow Timeline.app in Finder with a slide selected in PowerPoint.", vbInformation, "Timeline"
+    MsgBox "Open PPTimeline.app in Finder with a slide selected in PowerPoint.", vbInformation, "PPTimeline"
 #Else
-    MsgBox "Run Cueweave.exe from the installed Cueweave folder with a slide open in PowerPoint.", vbInformation, "Cueweave"
+    MsgBox "Run PPTimeline.exe from the installed PPTimeline folder with a slide open in PowerPoint.", vbInformation, "PPTimeline"
 #End If
 End Sub
 

@@ -4,6 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../windows/InstallTransaction.cs" Link="InstallTransaction.cs" />
     <Compile Include="../../../windows/Model.cs" Link="Model.cs" />
   </ItemGroup>
 </Project>

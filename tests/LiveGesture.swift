@@ -64,9 +64,9 @@ struct LiveGesture {
                    windowFrame:frames.window.offsetBy(dx:offset,dy:0))
         // Dispatch only within the offscreen state canvas. Exercise the default
         // route used when someone grabs the displayed object directly.
-        NSApp.windows.filter { $0.title == "SlideFlow Timeline" }.forEach { $0.orderOut(nil) }
+        NSApp.windows.filter { $0.title == "PPTimeline" }.forEach { $0.orderOut(nil) }
         guard let window = NSApp.windows.first(where:{
-            $0.title == "SlideFlow state" && $0.isVisible && !$0.ignoresMouseEvents
+            $0.title == "PPTimeline state" && $0.isVisible && !$0.ignoresMouseEvents
         }), let view = window.contentView else { throw HostError("Could not find the interactive state canvas.") }
         let sample = CGPoint(x:middle.rect.midX*frames.paper.width/scene.size.width,
                              y:middle.rect.midY*frames.paper.height/scene.size.height)

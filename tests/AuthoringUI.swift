@@ -12,7 +12,7 @@ import AppKit
         let ui = TimelineUI(defaults:store)
         defer { ui.hide() }
         let panels = Mirror(reflecting:ui).children.compactMap { $0.value as? NSPanel }
-        let bar = panels.first { $0.title == "SlideFlow Timeline" }!
+        let bar = panels.first { $0.title == "PPTimeline" }!
         for panel in panels { panel.alphaValue = 0 }
         let x = (NSScreen.screens.map { $0.frame.maxX }.max() ?? 3000) + 100
         let paper = NSRect(x:x+30,y:40,width:320,height:180)
@@ -57,7 +57,7 @@ import AppKit
                   app.sendAction(action,to:item.target,from:item) else {throw HostError("Missing enabled command " + title)}
         }
         show(4)
-        let canvas = panels.first { $0.title == "SlideFlow state" && $0.isVisible }!
+        let canvas = panels.first { $0.title == "PPTimeline state" && $0.isVisible }!
         guard let view = canvas.contentView else {throw HostError("Missing state artwork")}
         func send(_ type:NSEvent.EventType,_ point:CGPoint) throws {
             let windowPoint = view.convert(point,to:nil)
@@ -189,7 +189,7 @@ import AppKit
         let large = TimelineScene(token:"dense",size:size,master:image,states:long,background:.white,backgroundImage:nil)
         ui.present(scene:large,state:1,slideFrame:paper,windowFrame:host)
         let scroll = bar.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
-        try require(scroll != nil && app.windows.filter{ $0.title == "SlideFlow move handle" && $0.isVisible }.isEmpty,
+        try require(scroll != nil && app.windows.filter{ $0.title == "PPTimeline move handle" && $0.isVisible }.isEmpty,
                     "Dense state allocated a floating window per shape")
         let started = ProcessInfo.processInfo.systemUptime
         for step in 2...35 { ui.present(scene:large,state:step,slideFrame:paper,windowFrame:host) }

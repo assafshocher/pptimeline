@@ -1,4 +1,4 @@
-# Timeline 2.7 drag verification
+# Mac drag verification for the 2.7 series
 
 Tested on desktop PowerPoint 16.115.2 and macOS 15.7.4. All slide edits for these checks used disposable presentations.
 

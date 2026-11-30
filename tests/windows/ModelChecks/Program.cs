@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Cueweave;
+using PPTimeline;
 
 static class Checks
 {
@@ -23,9 +23,10 @@ static class Checks
     static void Main()
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
-        string directory = Path.Combine(Path.GetTempPath(), "Cueweave-ModelChecks-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "PPTimeline-ModelChecks-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try {
+            InstallChecks.Run(directory);
             string input = Path.Combine(directory, "scene.tsv");
             string header = "SCENE\t256-61AE31\t960\t540\t2\tDemo\t#FFFFFF";
             string row = "SHAPE\t1\t44\t50.125\t-3.2\t30\t48\t4\tBüro 🎞\t1";

@@ -31,7 +31,7 @@ on run argv
             end if
             set a to register add in (item 1 of argv)
             set loaded of a to true
-            if not (loaded of a) then error "PowerPoint has not enabled the SlideFlow Timeline add-in."
+            if not (loaded of a) then error "PowerPoint has not enabled the PPTimeline add-in."
             try
                 set auto load of a to true
             end try

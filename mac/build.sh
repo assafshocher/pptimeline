@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 if [ "$#" -ne 2 ]; then
-    echo "Usage: build.sh /path/to/SlideFlowTimeline.ppam '/path/to/SlideFlow Timeline.app'" >&2
+    echo "Usage: build.sh /path/to/SlideFlowTimeline.ppam '/path/to/PPTimeline.app'" >&2
     exit 2
 fi
 addon="$1"
@@ -14,7 +14,7 @@ mkdir -p "$parent"
 # Sign in the local temporary directory before moving the finished app into place.
 stage="$(mktemp -d "${TMPDIR:-/tmp}/slideflow-build.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-bundle="$stage/SlideFlow Timeline.app"
+bundle="$stage/PPTimeline.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$stage/Timeline.iconset"
 cp "$source_dir/Info.plist" "$bundle/Contents/Info.plist"
 cp "$addon" "$bundle/Contents/Resources/SlideFlowTimeline.ppam"

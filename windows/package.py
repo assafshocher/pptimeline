@@ -8,15 +8,19 @@ from zipfile import ZipFile, ZIP_DEFLATED
 def package(binary_dir, addin, output):
     root = Path(__file__).resolve().parents[1]
     files = {
-        "Cueweave.exe": binary_dir / "Cueweave.exe",
-        "Cueweave.exe.config": binary_dir / "Cueweave.exe.config",
-        "Cueweave.ppam": addin,
-        "Install Cueweave.cmd": root / "windows/Install Cueweave.cmd",
-        "Uninstall Cueweave.cmd": root / "windows/Uninstall Cueweave.cmd",
+        "PPTimeline.exe": binary_dir / "PPTimeline.exe",
+        "PPTimeline.exe.config": binary_dir / "PPTimeline.exe.config",
+        "PPTimeline.ppam": addin,
+        "Install PPTimeline.cmd": root / "windows/Install PPTimeline.cmd",
+        "Uninstall PPTimeline.cmd": root / "windows/Uninstall PPTimeline.cmd",
         "Getting started.md": root / "docs/windows-guide.md",
         "Packet delivery.pptx": root / "examples/Packet delivery.pptx",
+        "Verification/Verify Windows.cmd": root / "tests/desktop-windows/Verify Windows.cmd",
+        "Verification/verify.ps1": root / "tests/desktop-windows/verify.ps1",
+        "Verification/DesktopProbe.cs": root / "tests/desktop-windows/DesktopProbe.cs",
+        "Verification/windows-native-smoke.ps1": root / "tests/windows-native-smoke.ps1",
     }
-    if files["Cueweave.exe"].read_bytes()[:2] != b"MZ":
+    if files["PPTimeline.exe"].read_bytes()[:2] != b"MZ":
         raise ValueError("Expected a Windows executable.")
     with ZipFile(addin) as office:
         if office.testzip() or "ppt/vbaProject.bin" not in office.namelist():
@@ -29,7 +33,7 @@ def package(binary_dir, addin, output):
                 data = source.read_bytes()
                 if name.endswith(".cmd"):
                     data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-                archive.writestr("Cueweave/" + name, data)
+                archive.writestr("PPTimeline/" + name, data)
         with ZipFile(stage) as archive:
             if archive.testzip() or len(archive.namelist()) != len(files):
                 raise ValueError("Archive verification failed.")

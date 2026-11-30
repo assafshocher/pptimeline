@@ -14,22 +14,39 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Detect desktop PowerPoint on the runner
+        shell: powershell
+        run: ./tests/desktop-windows/probe.ps1
       - name: Build and validate the PowerPoint add-in
         run: |
           python -m pip install --require-hashes -r requirements.txt
-          python build.py src build/Cueweave.ppam
+          python build.py src build/PPTimeline.ppam
       - name: Build the Windows companion
-        run: dotnet build windows/Cueweave.csproj -c Release
+        run: dotnet build windows/PPTimeline.csproj -c Release
       - name: Check the scene and geometry model
         run: dotnet run --project tests/windows/ModelChecks -c Release
       - name: Exercise the Windows Forms canvas and palette
         run: |
           dotnet build tests/windows/UiSmoke.csproj -c Release
           & ./tests/windows/bin/Release/net48/UiSmoke.exe
+      - name: Dispatch Windows mouse messages and inspect the drag artwork
+        run: |
+          dotnet build tests/windows-input/NativeInput.csproj -c Release
+          & ./tests/windows-input/bin/Release/net48/NativeInput.exe build/windows-ui-evidence
+      - name: Save before, held and released frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-evidence
+          path: build/windows-ui-evidence/*.png
+          if-no-files-found: warn
+      - name: Check the desktop verification harness without Office
+        shell: powershell
+        run: ./tests/desktop-windows/verify.ps1 -CheckOnly
       - name: Package the preview
-        run: python windows/package.py windows/bin/Release/net48 build/Cueweave.ppam build/Cueweave-Windows-preview.zip
+        run: python windows/package.py windows/bin/Release/net48 build/PPTimeline.ppam build/PPTimeline-Windows-preview.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Cueweave-Windows-preview
-          path: build/Cueweave-Windows-preview.zip
+          name: PPTimeline-Windows-preview
+          path: build/PPTimeline-Windows-preview.zip
           if-no-files-found: error

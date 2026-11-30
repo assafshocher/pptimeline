@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 
-namespace Cueweave
+namespace PPTimeline
 {
     internal sealed class TimelineHost : IDisposable
     {
@@ -37,6 +37,7 @@ namespace Cueweave
         public TimelineHost()
         {
             State = -1; Notice = ""; Entrance = 1; Exit = 1;
+            // The original preference location also serves upgraded Cueweave users.
             using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Cueweave")) {
                 if (k != null) {
                     Teleport = object.Equals(k.GetValue("Movement"), "teleport");

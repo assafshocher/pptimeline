@@ -1,41 +1,41 @@
-# Run in Windows PowerShell with the desktop add-in loaded and the Cueweave palette closed.
+# Run in Windows PowerShell with the desktop add-in loaded and the PPTimeline palette closed.
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
-if (Get-Process -Name Cueweave -ErrorAction SilentlyContinue) {
-    throw 'Close the Cueweave palette before running the bridge test. The test needs its own timeline session.'
+if (Get-Process -Name PPTimeline,Cueweave -ErrorAction SilentlyContinue) {
+    throw 'Close the PPTimeline palette before running the bridge test. The test needs its own timeline session.'
 }
 
 # This matches the PowerPoint type library signature for _Application.Run.
-if (-not ('CueweaveSmokeRunner' -as [type])) {
+if (-not ('PPTimelineSmokeRunner' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
 [ComImport, Guid("91493442-5A91-11CF-8700-00AA0060263B"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
-interface ICueweaveSmokeApplication {
+interface IPPTimelineSmokeApplication {
     [DispId(2022)]
     [return: MarshalAs(UnmanagedType.Struct)]
     object Run([MarshalAs(UnmanagedType.BStr)] string procedure,
         [In, MarshalAs(UnmanagedType.SafeArray, SafeArraySubType=VarEnum.VT_VARIANT)] ref object[] args);
 }
-public static class CueweaveSmokeRunner {
+public static class PPTimelineSmokeRunner {
     public static int Run(object app, string method, string directory) {
         var args = new object[] { directory };
-        return Convert.ToInt32(((ICueweaveSmokeApplication)app).Run(
-            "Cueweave.ppam!SlideFlowTimelineBridge." + method, ref args));
+        return Convert.ToInt32(((IPPTimelineSmokeApplication)app).Run(
+            "PPTimeline.ppam!SlideFlowTimelineBridge." + method, ref args));
     }
 }
 '@
 }
 
 $ppt = [Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application')
-$installed = @($ppt.AddIns | Where-Object { [IO.Path]::GetFileName($_.FullName) -eq 'Cueweave.ppam' -and $_.Loaded })
-if ($installed.Count -ne 1) { throw 'Load Cueweave.ppam in desktop PowerPoint, then run this test.' }
+$installed = @($ppt.AddIns | Where-Object { [IO.Path]::GetFileName($_.FullName) -eq 'PPTimeline.ppam' -and $_.Loaded })
+if ($installed.Count -ne 1) { throw 'Load PPTimeline.ppam in desktop PowerPoint, then run this test.' }
 $folder = Join-Path $env:TEMP ('SlideFlowTimeline-' + [Guid]::NewGuid().ToString('D'))
 [void][IO.Directory]::CreateDirectory($folder)
-$path = Join-Path $folder 'Cueweave native test.pptx'
+$path = Join-Path $folder 'PPTimeline native test.pptx'
 $requestFile = Join-Path $folder 'request.tsv'
 $sceneFile = Join-Path $folder 'scene.tsv'
 $deck = $null
@@ -46,7 +46,7 @@ function Invoke-Bridge([string]$method) {
     if ($ppt.ActivePresentation.FullName -ne $path) {
         throw 'The active document changed during the smoke test.'
     }
-    $value = [CueweaveSmokeRunner]::Run($ppt, $method, $folder)
+    $value = [PPTimelineSmokeRunner]::Run($ppt, $method, $folder)
     if ($value -ne 1) {
         $status = Join-Path $folder 'status.txt'
         $detail = if (Test-Path $status) { [IO.File]::ReadAllText($status) } else { 'No status file.' }
@@ -70,7 +70,7 @@ try {
     $deck = $ppt.Presentations.Add(-1)
     $slide = $deck.Slides.Add(1, 12)  # ppLayoutBlank
     $shape = $slide.Shapes.AddShape(1, 96, 64, 42, 32)
-    $shape.Name = 'Cueweave test object'
+    $shape.Name = 'PPTimeline test object'
     $id = [string]$shape.Id
     $deck.SaveAs($path, 24)          # ppSaveAsOpenXMLPresentation
     $deck.Windows.Item(1).Activate()
@@ -106,7 +106,7 @@ try {
     $deck.Save()
     # Reopen the exact saved bytes under a second path while Office releases
     # its original document and file handles.
-    $replay = Join-Path $folder 'Cueweave reopened test.pptx'
+    $replay = Join-Path $folder 'PPTimeline reopened test.pptx'
     [IO.File]::Copy($path, $replay)
     $deck.Close()
     $deck = $null
@@ -116,12 +116,12 @@ try {
     Invoke-Bridge TLLoad
     Assert-Pose 0 $id 96 64
     Assert-Pose 1 $id 145 82
-    $reopened = $deck.Slides.Item(1).Shapes.Item('Cueweave test object')
+    $reopened = $deck.Slides.Item(1).Shapes.Item('PPTimeline test object')
     if ($reopened.Left -ne 96 -or $reopened.Top -ne 64) { throw 'Saved baseline changed.' }
     $passed = $true
     Write-Output 'PASS: desktop PowerPoint rendered Start and Click 1, saved the new native motion path, preserved the base shape and reopened with the same state endpoints.'
 } finally {
-    if ($watching) { [void][CueweaveSmokeRunner]::Run($ppt, 'TLLiveStop', $folder) }
+    if ($watching) { [void][PPTimelineSmokeRunner]::Run($ppt, 'TLLiveStop', $folder) }
     if ($null -ne $deck) { $deck.Saved = -1; $deck.Close() }
     if ($passed) { Remove-Item -LiteralPath $folder -Recurse -Force }
     else { Write-Warning "Temporary QA evidence is in $folder." }

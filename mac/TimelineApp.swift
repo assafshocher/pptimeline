@@ -162,7 +162,7 @@ enum SceneFormat {
         guard header.count >= 7, header[0] == "SCENE", !header[1].isEmpty,
               let last = Int(header[4]), (0...10000).contains(last) else {
             if first.hasPrefix("ERROR\t") { throw HostError(String(first.dropFirst(6))) }
-            throw HostError("The slide data does not match this version of SlideFlow Timeline.")
+            throw HostError("The slide data does not match this version of PPTimeline.")
         }
         let size = CGSize(width: try finite(header[2]), height: try finite(header[3]))
         guard size.width > 0, size.height > 0 else { throw HostError("The slide size is invalid.") }
@@ -420,7 +420,7 @@ final class PowerPointBridge {
         do {
             try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
         } catch {
-            throw HostError("SlideFlow could not open its temporary folder in PowerPoint. Open PowerPoint once and allow SlideFlow access to its temporary files.")
+            throw HostError("PPTimeline could not open its temporary folder in PowerPoint. Open PowerPoint once and allow PPTimeline access to its temporary files.")
         }
         self.init(folder:folder) { name,args,timeout in
             try PowerPointCall.macro(name,args,timeout:timeout,processIdentifier:processIdentifier)
@@ -435,7 +435,7 @@ final class PowerPointBridge {
     func enableSupport() throws {
         guard let script = Bundle.main.url(forResource:"EnsureSupport",withExtension:"applescript"),
               let addin = Bundle.main.url(forResource:"SlideFlowTimeline",withExtension:"ppam") else {
-            throw HostError("The PowerPoint support files are missing from SlideFlow Timeline.app. Reinstall the complete app.")
+            throw HostError("The PowerPoint support files are missing from PPTimeline.app. Reinstall the complete app.")
         }
         let officeFolder = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Group Containers/UBF8T346G9.Office/User Content.localized/Add-Ins.localized/SlideFlow Timeline",isDirectory:true)
@@ -447,7 +447,7 @@ final class PowerPointBridge {
                 try FileManager.default.createDirectory(at:officeFolder,withIntermediateDirectories:true)
                 try support.write(to:installed,options:.atomic)
             } catch {
-                throw HostError("SlideFlow could not install its add-in in the Office Add-Ins folder. Allow file access and reopen Timeline. \(error.localizedDescription)")
+                throw HostError("PPTimeline could not install its add-in in the Office Add-Ins folder. Allow file access and reopen Timeline. \(error.localizedDescription)")
             }
         }
         let digest = SHA256.hash(data:support).map { String(format:"%02x",$0) }.joined()
@@ -469,7 +469,7 @@ final class PowerPointBridge {
         guard process.terminationStatus == 0 else {
             let output = String(decoding:errors.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
             if output.contains("-1743") {
-                throw HostError("Allow SlideFlow Timeline to control Microsoft PowerPoint in System Settings → Privacy & Security → Automation, then reopen Timeline.")
+                throw HostError("Allow PPTimeline to control Microsoft PowerPoint in System Settings → Privacy & Security → Automation, then reopen Timeline.")
             }
             throw HostError("PowerPoint could not load SlideFlowTimeline.ppam. Open Tools → PowerPoint Add-ins and load that file, then reopen Timeline. " + output.trimmingCharacters(in:.whitespacesAndNewlines))
         }
@@ -755,7 +755,10 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         }
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        if urls.contains(where: { $0.scheme?.lowercased() == "slideflow-timeline" && $0.host?.lowercased() == "open" }) {
+        if urls.contains(where: {
+            let scheme = $0.scheme?.lowercased()
+            return (scheme == "pptimeline" || scheme == "slideflow-timeline") && $0.host?.lowercased() == "open"
+        }) {
             DispatchQueue.main.async { self.reopen() }
         }
     }
@@ -803,7 +806,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
             }
         } else {
             working = false
-            setMessage("Install Microsoft PowerPoint for Mac, then open SlideFlow Timeline.")
+            setMessage("Install Microsoft PowerPoint for Mac, then open PPTimeline.")
         }
     }
     private func prepare() {
@@ -1442,7 +1445,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
 
     private func readable(_ error:Error) -> String {
         switch (error as NSError).code {
-        case -1743,-1744: return "Allow SlideFlow Timeline to control PowerPoint in System Settings → Privacy & Security → Automation, then reopen Timeline."
+        case -1743,-1744: return "Allow PPTimeline to control PowerPoint in System Settings → Privacy & Security → Automation, then reopen Timeline."
         case -1712: return "PowerPoint took too long to respond. Finish any open dialog and reopen Timeline to see the current slide."
         default: return error.localizedDescription
         }

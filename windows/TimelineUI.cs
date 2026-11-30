@@ -8,7 +8,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace Cueweave
+namespace PPTimeline
 {
     // Owned tool windows stay with the document. PowerPoint retains keyboard focus.
     internal class ToolWindow : Form
@@ -468,7 +468,7 @@ namespace Cueweave
             this.host = host;
             canvas = new StateSurface(host, art); canvas.SelectionChanged = RefreshControls;
             canvas.ObjectMenu = at => OpenMenu(AnimationAndDelete(), at);
-            bar.Text = "Cueweave Timeline"; bar.AccessibleName = bar.Text;
+            bar.Text = "PPTimeline"; bar.AccessibleName = bar.Text;
             bar.Font = normalFont; bar.Padding = Padding.Empty; bar.BackColor = Color.FromArgb(250, 249, 248);
             bar.RawInput += RawPlacement;
             bar.Paint += (sender, e) => { using (var pen = new Pen(hairline)) e.Graphics.DrawRectangle(pen, 0, 0, bar.ClientSize.Width - 1, bar.ClientSize.Height - 1); };

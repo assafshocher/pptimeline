@@ -1,4 +1,4 @@
-# SlideFlow Timeline behavior spec
+# PPTimeline behavior spec
 
 **Proposed design for the desktop PowerPoint add-in.** The last section describes the installed 2.7 build. The examples below are acceptance criteria for future builds.
 

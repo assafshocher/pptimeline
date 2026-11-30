@@ -155,7 +155,7 @@ import Foundation
         NSApplication.shared.setActivationPolicy(.prohibited)
         let ui = TimelineUI()
         let panels = Mirror(reflecting:ui).children.compactMap { $0.value as? NSPanel }
-        guard let bar = panels.first(where:{ $0.title == "SlideFlow Timeline" }),
+        guard let bar = panels.first(where:{ $0.title == "PPTimeline" }),
               let text = scene.states[1].notice else { throw HostError("Missing preview notice fixture") }
         bar.alphaValue = 0
         defer { ui.hide() }

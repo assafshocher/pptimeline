@@ -56,7 +56,7 @@ Private Function SessionPath(ByVal folder As String) As String
     SessionPath = folder & separator
     Exit Function
 InvalidPath:
-    Err.Raise vbObjectError + 410, "SlideFlow", "The timeline session folder is invalid. Reopen Timeline."
+    Err.Raise vbObjectError + 410, "PPTimeline", "The timeline session folder is invalid. Reopen Timeline."
 End Function
 
 Private Function CleanField(ByVal value As String) As String
@@ -114,7 +114,7 @@ Failed:
     On Error Resume Next
     Close #h
     On Error GoTo 0
-    Err.Raise failure, "SlideFlow", message
+    Err.Raise failure, "PPTimeline", message
 End Sub
 
 Private Sub RecordError(ByVal dir As String, ByVal message As String)
@@ -310,7 +310,7 @@ Failed:
         tempDoc.Close
     End If
     On Error GoTo 0
-    Err.Raise vbObjectError + 411, "SlideFlow", "Preview could not be created. " & problem
+    Err.Raise vbObjectError + 411, "PPTimeline", "Preview could not be created. " & problem
 End Function
 
 Private Function ScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVal path As String, _
@@ -352,7 +352,7 @@ Private Function ScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVa
     Exit Function
 Failed:
     problem = Err.Description
-    Err.Raise vbObjectError + 413, "SlideFlow", "PowerPoint could not render the scaled object. " & problem
+    Err.Raise vbObjectError + 413, "PPTimeline", "PowerPoint could not render the scaled object. " & problem
 End Function
 
 Private Sub FrameOffsets(ByRef rows() As String, ByVal lastState As Long, ByRef starts() As Long)
@@ -522,7 +522,7 @@ Failed:
         scratch.Close
     End If
     On Error GoTo 0
-    Err.Raise vbObjectError + 412, "SlideFlow", issue
+    Err.Raise vbObjectError + 412, "PPTimeline", issue
 End Sub
 
 Private Sub ExportSprite(ByVal dir As String, ByVal shp As Shape, ByVal id As String, ByVal exported As Collection, ByVal reuse As Boolean)
@@ -578,7 +578,7 @@ Failed:
     On Error Resume Next
     Close #handle
     On Error GoTo 0
-    Err.Raise 5, "SlideFlow", message
+    Err.Raise 5, "PPTimeline", message
 End Function
 
 Public Function TLCommit(ByVal folder As String) As Long

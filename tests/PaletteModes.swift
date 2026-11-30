@@ -8,7 +8,7 @@ struct PaletteModes {
         app.setActivationPolicy(.prohibited)
         let ui = TimelineUI()
         let panels = Mirror(reflecting: ui).children.compactMap { $0.value as? NSPanel }
-        guard panels.count == 3, let bar = panels.first(where: { $0.title == "SlideFlow Timeline" }) else {
+        guard panels.count == 3, let bar = panels.first(where: { $0.title == "PPTimeline" }) else {
             throw HostError("Expected the palette, canvas, and backdrop")
         }
         for panel in panels {

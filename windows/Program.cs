@@ -4,7 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Cueweave
+namespace PPTimeline
 {
     internal static class Program
     {
@@ -16,12 +16,13 @@ namespace Cueweave
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (args.Length > 1 || (args.Length == 1 && args[0] != "--install" && args[0] != "--uninstall"))
-                    throw new ArgumentException("Start Cueweave from the Timeline tab, or run one of the setup commands.");
+                    throw new ArgumentException("Start PPTimeline from its PowerPoint tab, or run one of the setup commands.");
 
+                // Coordinate setup and active windows with the previous Cueweave release.
                 using (var gate = new Mutex(false, @"Local\Cueweave.Setup"))
                 {
                     if (!Acquire(gate))
-                        throw new InvalidOperationException("Cueweave setup or startup is already in progress.");
+                        throw new InvalidOperationException("PPTimeline setup or startup is already in progress.");
                     bool gateOwned = true;
                     try
                     {
@@ -51,7 +52,7 @@ namespace Cueweave
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Cueweave", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, "PPTimeline", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }
@@ -64,20 +65,20 @@ namespace Cueweave
 
         private static bool InstalledCompanionIsRunning()
         {
-            string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                            "Cueweave", "Cueweave.exe");
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             using (var self = Process.GetCurrentProcess())
-                foreach (var process in Process.GetProcessesByName("Cueweave"))
-                    using (process)
-                    {
-                        if (process.Id == self.Id || process.SessionId != self.SessionId) continue;
-                        try
+                foreach (string product in new[] { InstallTransaction.Product, InstallTransaction.LegacyProduct })
+                    foreach (var process in Process.GetProcessesByName(product))
+                        using (process)
                         {
-                            if (string.Equals(process.MainModule.FileName, installed, StringComparison.OrdinalIgnoreCase))
-                                return true;
+                            if (process.Id == self.Id || process.SessionId != self.SessionId) continue;
+                            try
+                            {
+                                if (string.Equals(process.MainModule.FileName, InstallTransaction.InstalledFile(appData, product, ".exe"), StringComparison.OrdinalIgnoreCase))
+                                    return true;
+                            }
+                            catch (InvalidOperationException) { /* process exited */ }
                         }
-                        catch (InvalidOperationException) { /* process exited */ }
-                    }
             return false;
         }
     }

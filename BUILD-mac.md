@@ -1,4 +1,4 @@
-# Build SlideFlow Timeline on macOS
+# Build PPTimeline on macOS
 
 Install Xcode Command Line Tools and Python 3.11 or later. Open a terminal in this directory and run the following.
 
@@ -6,7 +6,7 @@ Install Xcode Command Line Tools and Python 3.11 or later. Open a terminal in th
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r requirements.txt
 .venv/bin/python build.py src build/SlideFlowTimeline.ppam
-bash mac/build.sh build/SlideFlowTimeline.ppam 'build/SlideFlow Timeline.app'
+bash mac/build.sh build/SlideFlowTimeline.ppam 'build/PPTimeline.app'
 ```
 
 Open the generated app with PowerPoint running. The app contains the compiled RibbonX/VBA add-in. The Mac build uses AppKit, Apple Events and a local ad-hoc code signature. This source distribution includes the original Swift, AppleScript, VBA and RibbonX sources.

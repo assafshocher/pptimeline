@@ -134,7 +134,7 @@ private final class FloatingPanel: NSPanel {
         hasShadow = !canvas
         animationBehavior = .none
         isMovable = false
-        title = canvas ? "SlideFlow state" : "SlideFlow Timeline"
+        title = canvas ? "PPTimeline state" : "PPTimeline"
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {

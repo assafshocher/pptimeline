@@ -1,6 +1,6 @@
-# SlideFlow Timeline 2.7 for PowerPoint on Mac
+# PPTimeline 2.7.1 for PowerPoint on Mac
 
-Open **SlideFlow Timeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the Timeline ribbon tab. If macOS asks, allow SlideFlow Timeline to control Microsoft PowerPoint. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **Timeline → Open timeline**, or open the app again.
+Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 
 ## Edit at a click
 
@@ -45,7 +45,7 @@ Adding a first entrance to a previously visible object can hide it on earlier cl
 
 ## Try a move
 
-1. Open the included **Packet delivery.pptx** example in PowerPoint. Choose **Timeline → Open timeline**.
+1. Open the included **Packet delivery.pptx** example in PowerPoint. Choose **PPTimeline → Open timeline**.
 2. Click **Start**. The packet is at the sender. Click **After click 1** to see it in transit, then **After click 2** to see it at the receiver.
 3. Return to **After click 1** and drag the body of the packet to a new spot. Release the pointer to commit that stop to the current slide. The first and last stops stay in place.
 4. Save the presentation normally. Run Slide Show and click twice to play the edited route.
@@ -59,7 +59,7 @@ Adding a first entrance to a previously visible object can hide it on earlier cl
 
 ## Layers
 
-In **Master**, select one or more PowerPoint objects and choose **Timeline → Assign to layer**. Name the layer. The objects remain individually editable. **Browse layers** lists the members and offers selection, visibility, and stacking controls. Layer visibility affects the whole slide, including during playback.
+In **Master**, select one or more PowerPoint objects and choose **PPTimeline → Assign to layer**. Name the layer. The objects remain individually editable. **Browse layers** lists the members and offers selection, visibility, and stacking controls. Layer visibility affects the whole slide, including during playback.
 
 ## What this version edits
 
@@ -67,10 +67,10 @@ The timeline shows settled positions before and after presenter clicks. It under
 
 Drag the object to change its position at a numbered state. For some effects PowerPoint supplies only a flattened image. In that case a moving copy and guide show the destination during the drag, and the settled frame replaces them on release. PowerPoint’s native formatting tools edit the underlying slide. Select **Master** whenever you want that view with all objects available. When an effect can only be approximated, a notice appears on the affected preview and you can continue scrubbing or moving other objects. PowerPoint keeps the original animation for playback. Slides with object triggers or animations starting automatically on slide entry use Master. Attached connectors and media are view-only in numbered states.
 
-The filmstrip is a Mac palette that follows the PowerPoint window. The slide stays in its original presentation and keeps its native animations. Recipients can play the saved .pptx in PowerPoint without installing SlideFlow.
+The filmstrip is a Mac palette that follows the PowerPoint window. The slide stays in its original presentation and keeps its native animations. Recipients can play the saved .pptx in PowerPoint without installing PPTimeline.
 
 ## Opening the ribbon
 
-Keep the app in a stable folder. If the Timeline tab is missing after first launch, open **Tools → PowerPoint Add-ins** and check **SlideFlowTimeline**. If it is absent, add the included **SlideFlowTimeline.ppam**. Leave it checked and open **SlideFlow Timeline.app** again. If Automation access was declined, enable Microsoft PowerPoint under **System Settings → Privacy & Security → Automation → SlideFlow Timeline** and reopen the app.
+Keep the app in a stable folder. If the PPTimeline tab is missing after first launch, open **Tools → PowerPoint Add-ins** and check **SlideFlowTimeline**. If it is absent, add the included **SlideFlowTimeline.ppam**. Leave it checked and open **PPTimeline.app** again. If Automation access was declined, enable Microsoft PowerPoint under **System Settings → Privacy & Security → Automation → PPTimeline** and reopen the app.
 
 This build is for desktop PowerPoint on macOS. It includes Apple silicon and Intel binaries.

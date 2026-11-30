@@ -2,7 +2,7 @@ Attribute VB_Name = "SlideFlowTimelineLayers"
 Option Explicit
 
 Private Const LayerTag As String = "SLIDEFLOW_LAYER"
-Private Const LayerTitle As String = "SlideFlow Layers"
+Private Const LayerTitle As String = "PPTimeline Layers"
 Private Const PageSize As Long = 8
 
 Public Sub SFTLayerAction(ByVal layerName As String, ByVal action As String)
@@ -96,7 +96,7 @@ Failed:
         Next shp
     End If
     On Error GoTo 0
-    Err.Raise vbObjectError + 671, "SlideFlow Layers", message
+    Err.Raise vbObjectError + 671, "PPTimeline Layers", message
 End Sub
 
 Public Sub SFTAssignLayer()
@@ -303,7 +303,7 @@ Rollback:
         members(i).Visible = before(i)
     Next i
     On Error GoTo 0
-    Err.Raise vbObjectError + 672, "SlideFlow Layers", message
+    Err.Raise vbObjectError + 672, "PPTimeline Layers", message
 End Sub
 
 Private Function EditingSlide() As Slide
@@ -403,7 +403,7 @@ Rollback:
         WriteLayer members.Item(i), original(i)
     Next i
     On Error GoTo 0
-    Err.Raise vbObjectError + 670, "SlideFlow Layers", message
+    Err.Raise vbObjectError + 670, "PPTimeline Layers", message
 End Sub
 
 Private Sub WriteLayer(ByVal shp As Shape, ByVal layerName As String)

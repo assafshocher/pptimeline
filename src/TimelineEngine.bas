@@ -127,7 +127,7 @@ Private previewKnown As Collection
 Private previewClicks() As String
 
 Private Sub Refuse(ByVal why As String)
-    Err.Raise vbObjectError + 3201, "SlideFlow Timeline", why
+    Err.Raise vbObjectError + 3201, "PPTimeline", why
 End Sub
 
 Private Function CleanField(ByVal value As String) As String
@@ -971,7 +971,7 @@ Private Sub AppendMarker(ByRef m As TLModel, ByRef made As Collection)
     made.Add marker
     stage = "Formatting the click marker"
     marker.Tags.Add "FLOW_CLICK_MARKER", "1"
-    marker.Name = "SlideFlow step " & CStr(m.steps + 1)
+    marker.Name = "PPTimeline step " & CStr(m.steps + 1)
     marker.Fill.Visible = msoFalse
     marker.Line.Visible = msoFalse
     stage = "Adding the click to the animation sequence"

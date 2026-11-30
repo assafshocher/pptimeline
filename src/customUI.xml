@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
-  <ribbon><tabs><tab id="sftTimelineTab" label="Timeline">
-    <group id="sftTimelineOpen" label="Cueweave"><button id="sftTimeline" label="Open timeline" imageMso="AnimationCustom" size="large" onAction="SFTShowTimeline" screentip="Show editable click states in this window"/></group>
+  <ribbon><tabs><tab id="sftTimelineTab" label="PPTimeline">
+    <group id="sftTimelineOpen" label="Timeline"><button id="sftTimeline" label="Open timeline" imageMso="AnimationCustom" size="large" onAction="SFTShowTimeline" screentip="Show editable click states in this window"/></group>
     <group id="sftLayers" label="Layers in Master">
       <dynamicMenu id="sftList" label="Browse layers" imageMso="ObjectsGroup" size="large" getContent="SFTRibLayerMenu" invalidateContentOnDrop="true" screentip="Find layers on this slide" supertip="Choose Master in the timeline to use PowerPoint's object selection. Select objects and layers, change their order, or show and hide them across the slide."/>
       <button id="sftAssign" label="Assign to layer" onAction="SFTRibAssign" imageMso="ObjectBringForward" screentip="Create a layer or add the selected objects to an existing layer"/>

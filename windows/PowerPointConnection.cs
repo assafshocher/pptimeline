@@ -5,7 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Cueweave
+namespace PPTimeline
 {
     // PowerPoint's type library declares Run(BSTR, SAFEARRAY(VARIANT)*).
     // Preserve the by-ref array across 32/64-bit Office without requiring the PIA.
@@ -34,7 +34,7 @@ namespace Cueweave
             object office = NativeWindowInfo.GetPowerPointForWindow(foreground);
             if (office == null) {
                 try { office = Marshal.GetActiveObject("PowerPoint.Application"); }
-                catch (COMException e) { throw new InvalidOperationException("Open a presentation in desktop PowerPoint, then open Cueweave from its ribbon.", e); }
+                catch (COMException e) { throw new InvalidOperationException("Open a presentation in desktop PowerPoint, then open PPTimeline from its ribbon.", e); }
             }
             ApplicationObject = office;
             try {
@@ -56,7 +56,7 @@ namespace Cueweave
 
         void VerifyInstalledAddin()
         {
-            string expected = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Cueweave.ppam"));
+            string expected = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PPTimeline.ppam"));
             object collection = null;
             try {
                 collection = App.AddIns;
@@ -72,7 +72,7 @@ namespace Cueweave
                     } finally { Release(obj); }
                 }
             } finally { Release(collection); }
-            throw new InvalidOperationException("Install Cueweave and enable Cueweave.ppam in PowerPoint Add-ins, then reopen the timeline.");
+            throw new InvalidOperationException("Install PPTimeline and enable PPTimeline.ppam in PowerPoint Add-ins, then reopen the timeline.");
         }
 
         internal int Call(string name, params string[] more)
@@ -80,7 +80,7 @@ namespace Cueweave
             object[] arguments = new object[more.Length + 1];
             arguments[0] = Folder;
             Array.Copy(more, 0, arguments, 1, more.Length);
-            object result = macros.Run("Cueweave.ppam!SlideFlowTimelineBridge." + name, ref arguments);
+            object result = macros.Run("PPTimeline.ppam!SlideFlowTimelineBridge." + name, ref arguments);
             if (result == null) throw new InvalidOperationException("PowerPoint returned no result from " + name + ".");
             return Convert.ToInt32(result);
         }

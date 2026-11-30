@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Cueweave
+namespace PPTimeline
 {
     // This executable links the production UI + scene parser against a fixture
     // instead of COM. It creates real, owned Windows forms on the runner desktop.
@@ -115,12 +115,12 @@ namespace Cueweave
         [STAThread]
         internal static int Main()
         {
-            string dir = Path.Combine(Path.GetTempPath(), "CueweaveUiSmoke-" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(Path.GetTempPath(), "PPTimelineUiSmoke-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try
             {
                 Application.EnableVisualStyles();
-                using (var owner = new Form { Text = "Cueweave UI fixture", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(20, 30, 760, 580) })
+                using (var owner = new Form { Text = "PPTimeline UI fixture", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(20, 30, 760, 580) })
                 {
                     owner.Show(); Application.DoEvents();
                     var host = new TimelineHost(owner, dir);
@@ -128,7 +128,7 @@ namespace Cueweave
                     {
                         host.Publish(); Application.DoEvents();
                         var surface = Application.OpenForms.OfType<StateSurface>().Single();
-                        var bar = Application.OpenForms.Cast<Form>().Single(f => f.Text == "Cueweave Timeline");
+                        var bar = Application.OpenForms.Cast<Form>().Single(f => f.Text == "PPTimeline");
                         foreach (Form window in new Form[] { surface, bar })
                         {
                             Require(window.Visible && GetWindow(window.Handle, 4) == owner.Handle, "Window must stay with its document");

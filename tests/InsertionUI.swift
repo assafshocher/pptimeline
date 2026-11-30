@@ -8,7 +8,7 @@ struct InsertionUI {
         app.setActivationPolicy(.prohibited)
         let ui = TimelineUI()
         let panels = Mirror(reflecting:ui).children.compactMap { $0.value as? NSPanel }
-        guard let bar = panels.first(where:{ $0.title == "SlideFlow Timeline" }) else { throw HostError("Missing palette") }
+        guard let bar = panels.first(where:{ $0.title == "PPTimeline" }) else { throw HostError("Missing palette") }
         let overlays = panels.filter { $0 !== bar }
         func expect(_ ok: Bool, _ message: String) throws { if !ok { throw HostError(message) } }
         try expect(overlays.count == 2 && overlays.allSatisfy(\.ignoresMouseEvents),"Slide previews must pass mouse input to PowerPoint")
@@ -34,7 +34,7 @@ struct InsertionUI {
             guard let b = buttons().first(where:{ $0.toolTip == key }), b.isEnabled,
                   b.sendAction(b.action,to:b.target) else { throw HostError("Cannot press " + key) }
         }
-        func grips() -> [NSWindow] { app.windows.filter { $0.title == "SlideFlow move handle" && $0.isVisible } }
+        func grips() -> [NSWindow] { app.windows.filter { $0.title == "PPTimeline move handle" && $0.isVisible } }
         func exposed() -> Bool { bar.isVisible && overlays.allSatisfy { !$0.isVisible } && grips().isEmpty }
         func editStatus() -> String? {
             bar.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }

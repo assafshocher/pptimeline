@@ -5,10 +5,10 @@
     <LangVersion>7.3</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <AssemblyName>Cueweave</AssemblyName>
-    <RootNamespace>Cueweave</RootNamespace>
-    <Version>0.1.0</Version>
-    <Product>Cueweave</Product>
+    <AssemblyName>PPTimeline</AssemblyName>
+    <RootNamespace>PPTimeline</RootNamespace>
+    <Version>0.1.1</Version>
+    <Product>PPTimeline</Product>
     <Description>A state timeline and layers for Microsoft PowerPoint.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
