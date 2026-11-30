@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.slideflow.timeline</string>
+<key>CFBundleName</key><string>SlideFlow Timeline</string>
+<key>CFBundleDisplayName</key><string>SlideFlow Timeline</string>
+<key>CFBundleExecutable</key><string>SlideFlowTimeline</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>2.7</string>
+<key>CFBundleIconFile</key><string>Timeline.icns</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>SlideFlow reads the selected slide and writes your timeline edits to its PowerPoint animations.</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>Open SlideFlow Timeline</string>
+<key>CFBundleURLSchemes</key><array><string>slideflow-timeline</string></array>
+</dict></array>
+</dict></plist>

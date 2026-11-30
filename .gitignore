@@ -1,0 +1,14 @@
+.DS_Store
+.vs/
+bin/
+obj/
+build/
+__pycache__/
+.venv/
+*.user
+*.suo
+~$*
+.env
+.env.*
+*.pfx
+*.pem
