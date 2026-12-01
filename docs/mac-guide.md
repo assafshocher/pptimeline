@@ -1,4 +1,4 @@
-# PPTimeline 2.7.4 for PowerPoint on Mac
+# PPTimeline 2.7.5 for PowerPoint on Mac
 
 Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. macOS can also ask to let PPTimeline access data from other apps when it opens PowerPoint’s temporary folder for state previews. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 

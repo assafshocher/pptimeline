@@ -591,9 +591,11 @@ Private Function SceneRecords(ByRef m As TLModel) As String
                 canMove = m.items(i).editable And (m.doc.ReadOnly <> msoTrue)
                 If m.managed And m.items(i).frame > 0 Then canMove = canMove And (m.items(i).frame = k + 1) And Len(m.items(i).logicalKey) > 0
                 n = n + 1
+                ' Shapes(i) is in back-to-front order. ZOrderPosition can include
+                ' group children, so it is not an index into the top-level Shapes.
                 lines(n) = Join(Array("SHAPE", CStr(k), CStr(m.items(i).nativeId), Num(m.poses(k, i).x + ScaleOffset(m.items(i).wid, m.poses(k, i).scaleX)), _
                     Num(m.poses(k, i).y + ScaleOffset(m.items(i).ht, m.poses(k, i).scaleY)), _
-                    Num(m.items(i).wid * m.poses(k, i).scaleX), Num(m.items(i).ht * m.poses(k, i).scaleY), CStr(m.items(i).z), _
+                    Num(m.items(i).wid * m.poses(k, i).scaleX), Num(m.items(i).ht * m.poses(k, i).scaleY), CStr(i), _
                     CleanField(m.items(i).obj.Name), IIf(canMove, "1", "0")), vbTab)
                 If m.managed And m.items(i).frame > 0 And Len(m.items(i).logicalKey) > 0 Then _
                     lines(n) = lines(n) & vbTab & CleanField(m.items(i).logicalKey)
@@ -1306,10 +1308,24 @@ Private Sub RemoveCloneAnimations(ByVal seq As Sequence, ByVal obj As Shape)
     Next j
 End Sub
 
+' Move a newly created copy down one top-level shape at a time. Groups can
+' occupy several native stacking positions but take only one ZOrder step.
+Public Sub TLPlaceCopyAbove(ByVal page As Slide, ByVal copy As Shape, ByVal original As Shape)
+    Dim item As Shape, lo As Long, hi As Long, moves As Long, i As Long
+    lo = original.ZOrderPosition
+    hi = copy.ZOrderPosition
+    For Each item In page.Shapes
+        If item.ZOrderPosition > lo And item.ZOrderPosition < hi Then moves = moves + 1
+    Next item
+    For i = 1 To moves
+        copy.ZOrder msoSendBackward
+    Next i
+End Sub
+
 Private Sub AppendStored(ByRef m As TLModel, ByRef made As Collection, ByRef addedExits As Collection)
     Dim i As Long, lastFrame As Long, nextFrame As Long, copies As New Collection
     Dim duplicateObj As Shape, e As Effect, seq As Sequence, n As Long, visibleCount As Long
-    Dim trigger As MsoAnimTriggerType, sIdx As Long, hasNative As Boolean, distance As Long
+    Dim trigger As MsoAnimTriggerType, hasNative As Boolean
     lastFrame = m.steps + 1
     nextFrame = lastFrame + 1
     Set seq = m.page.TimeLine.MainSequence
@@ -1328,10 +1344,7 @@ Private Sub AppendStored(ByRef m As TLModel, ByRef made As Collection, ByRef add
             If hasNative Then
                 ' Keep each generated copy beside its source in the stacking order.
                 ' A native picture or text box can be above, below, or between them.
-                distance = duplicateObj.ZOrderPosition - m.items(i).obj.ZOrderPosition - 1
-                For sIdx = 1 To distance
-                    duplicateObj.ZOrder msoSendBackward
-                Next sIdx
+                TLPlaceCopyAbove m.page, duplicateObj, m.items(i).obj
             End If
             duplicateObj.Name = m.items(i).obj.Name
             duplicateObj.Left = CSng(m.poses(m.steps, i).x)

@@ -29,9 +29,9 @@ Private Sub SetPDFFrame(ByVal page As Slide, ByRef rows() As String, ByVal first
     StripAnimations page
     ReDim originals(0 To page.Shapes.Count)
     ReDim shown(0 To page.Shapes.Count)
-    For Each item In page.Shapes
-        Set originals(item.ZOrderPosition) = item
-    Next item
+    For i = 1 To page.Shapes.Count
+        Set originals(i) = page.Shapes(i)
+    Next i
     For i = first To after - 1
         fields = Split(rows(i), vbTab)
         z = CLng(Val(fields(7)))

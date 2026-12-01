@@ -163,7 +163,28 @@ Idle:
     UTF8Text dir & "geometry.tsv", "IDLE" & vbTab & "Open a slide in PowerPoint's Normal view."
     Exit Function
 Failed:
-    RecordError dir, CStr(Err.Number) & " " & Err.Description
+    RecordError dir, "PowerPoint could not locate the slide canvas. Click inside the slide and try again."
+    TLStatus = -1
+End Function
+
+' Passive geometry checks leave focus alone. An explicit state selection may
+' need the slide pane before PowerPoint can translate slide points to pixels.
+Public Function TLStateStatus(ByVal folder As String) As Long
+    Dim result As Long, w As DocumentWindow, p As Pane
+    result = TLStatus(folder)
+    TLStateStatus = result
+    If result <> -1 Then Exit Function
+    On Error GoTo Finished
+    Set w = ActiveWindow
+    If w.ViewType <> ppViewNormal Or w.ActivePane.ViewType = ppViewSlide Then Exit Function
+    For Each p In w.Panes
+        If p.ViewType = ppViewSlide Then
+            p.Activate
+            TLStateStatus = TLStatus(folder)
+            Exit Function
+        End If
+    Next p
+Finished:
 End Function
 
 Private Sub DeleteFile(ByVal file As String)
@@ -325,7 +346,7 @@ End Function
 
 Public Function TLScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByVal path As String, _
                               ByVal w As Long, ByVal h As Long, ByRef simplified As Boolean, Optional ByVal vectorFile As String = "") As Shape
-    Dim picture As Shape, angle As Single, i As Long, distance As Long
+    Dim picture As Shape, angle As Single
     Dim x As Single, y As Single, problem As String
     angle = original.Rotation
     x = original.Left
@@ -362,10 +383,7 @@ Public Function TLScaleArtwork(ByVal page As Slide, ByVal original As Shape, ByV
     original.Visible = msoFalse
     picture.LockAspectRatio = msoFalse
     picture.Rotation = angle
-    distance = picture.ZOrderPosition - original.ZOrderPosition - 1
-    For i = 1 To distance
-        picture.ZOrder msoSendBackward
-    Next i
+    TLPlaceCopyAbove page, picture, original
     Set TLScaleArtwork = picture
     Exit Function
 Failed:

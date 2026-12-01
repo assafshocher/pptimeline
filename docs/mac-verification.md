@@ -1,5 +1,9 @@
 # Mac interaction verification
 
+## Checks in 2.7.5
+
+In desktop PowerPoint, the previous build failed to open **After click 2** on a slide with 22 top-level objects whose native stacking positions ranged up to 48. The updated build rendered all 18 states on that slide and all 142 states across a 34-slide test presentation. Starting with keyboard focus in the thumbnail pane, the grouped-slide regression opened the slide canvas and matched every visible object in every state to its original PowerPoint shape ID. Exporting the same grouped slide produced an 18-page PDF with distinct Start and After click 2 pages.
+
 ## Checks in 2.7.4
 
 Clicking the normal **Blinds** entrance in the installed Animations ribbon replaced a text box’s automatic Appear at Click 2. The deck retained three clicks. Delete still offered the state scope after using the ribbon. The **+** button in the corner counter appended Click 4. The native animation regression also covered replacing an automatic Appear at the active click, preserving the existing click anchor and its After Previous tail, adding another entrance without shifting later clicks, inserting a new On Click emphasis, and adding the first entrance from Start.

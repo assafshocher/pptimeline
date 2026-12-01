@@ -770,9 +770,10 @@ final class PowerPointBridge {
         UserDefaults.standard.set(digest,forKey:versionKey)
     }
 
-    func context() throws -> HostContext {
-        let status = try invoke("TLStatus",timeout:1.7)
+    func context(forStateSelection:Bool = false) throws -> HostContext {
+        let status = try invoke(forStateSelection ? "TLStateStatus" : "TLStatus",timeout:1.7)
         if status == 1 { return .editing(try HostGeometry.read(at:folder)) }
+        if status == -1 { throw HostError(failureText("PowerPoint could not locate the slide canvas.")) }
         guard status == 0 else {
             throw HostError("PowerPoint could not run the Timeline add-in (code \(status)). Open Tools → PowerPoint Add-ins and enable SlideFlowTimeline.")
         }
@@ -785,8 +786,8 @@ final class PowerPointBridge {
         }
         return .unavailable
     }
-    func geometry() throws -> HostGeometry? {
-        if case .editing(let geometry) = try context() { return geometry }
+    func geometry(forStateSelection:Bool = false) throws -> HostGeometry? {
+        if case .editing(let geometry) = try context(forStateSelection:forStateSelection) { return geometry }
         return nil
     }
     func scene() throws -> TimelineScene {
@@ -2154,7 +2155,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
                 notice = edits.notice
                 // A submitted move or append should complete even if Master was immediately selected.
                 if case .select = action, !requested() { return nil }
-                guard let whereNow = try bridge.geometry() else {
+                guard let whereNow = try bridge.geometry(forStateSelection:true) else {
                     throw HostError("Open a slide in PowerPoint’s Normal view to choose a timeline state.")
                 }
                 if let expectedKey, expectedKey != whereNow.key {
