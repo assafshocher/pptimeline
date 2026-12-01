@@ -1,4 +1,4 @@
-# PPTimeline 2.7.5 for PowerPoint on Mac
+# PPTimeline 2.8.0 for PowerPoint on Mac
 
 Open **PPTimeline.app** in Finder with a presentation open in PowerPoint’s Normal view. The first launch installs the bundled add-in in Office’s Add-Ins folder and loads the PPTimeline ribbon tab. If macOS asks, allow PPTimeline to control Microsoft PowerPoint. macOS can also ask to let PPTimeline access data from other apps when it opens PowerPoint’s temporary folder for state previews. If PowerPoint prompts about the bundled add-in, enable it. For later sessions, choose **PPTimeline → Open timeline**, or open the app again.
 
@@ -58,9 +58,11 @@ Adding a first entrance to a previously visible object can hide it on earlier cl
 3. Return to **After click 1** and drag the body of the packet to a new spot. Release the pointer to commit that stop to the current slide. The first and last stops stay in place.
 4. Save the presentation normally. Run Slide Show and click twice to play the edited route.
 
-## Export every state to a PDF
+## Export a reading PDF
 
-Choose **PPTimeline → Export timeline PDF** in PowerPoint and pick a filename. The timeline can be open or closed. Each slide contributes its **Start** page followed by one page per presenter click. **With Previous** and **After Previous** effects settle on the same page. A slide with no clicks contributes one page. Pages with matching artwork are kept when they represent different clicks.
+Choose **PPTimeline → Export timeline PDF** and pick a filename. If text and objects build up or move through empty space, the PDF uses the final view. When visible content exits, moves off the slide, or another object covers it, the PDF also keeps the last view before the loss. If the last click clears the slide, the export ends on the last visible content. A blank slide still gets one page.
+
+PowerPoint renders a small visibility mask for each object. The exporter checks actual artwork and stacking, so a transparent opening or a translucent highlight can leave the content below it readable. As a rule of thumb, losing about 15% of the visible artwork in a tracked region is enough to keep an earlier page. Text boxes, groups and tables are measured in sections. **With Previous** and **After Previous** effects are evaluated together at their settled click.
 
 The export uses the open presentation, including unsaved edits. Ordinary text stays selectable and the original slide numbers repeat across that slide’s pages. The export includes hidden slides and tells you before saving if it found any. It also identifies slides where object-triggered branches or effects outside the timeline preview need review. You can cancel before publishing the PDF.
 

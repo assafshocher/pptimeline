@@ -73,7 +73,7 @@ Public Function QAExportStatesPDF(ByVal directory As String) As String
         QAExportStatesPDF = reply
         Exit Function
     End If
-    If Split(reply, vbTab)(1) <> "5" Or InStr(reply, "hidden") = 0 Then Err.Raise 5, , "Expected five pages including the hidden slide."
+    If Split(reply, vbTab)(1) <> "4" Or InStr(reply, "hidden") = 0 Then Err.Raise 5, , "Expected four pages including the hidden slide."
     If doc.Slides.Count <> 3 Or effects <> page.TimeLine.MainSequence.Count Or shapeCount <> page.Shapes.Count Then Err.Raise 5, , "Export changed the source deck."
     If ActiveWindow.View.Slide.SlideID <> visibleSlide Or doc.Saved <> saved Or doc.Slides(3).SlideShowTransition.Hidden <> msoTrue Then Err.Raise 5, , "Export changed the editor or source state."
     If Abs(page.Shapes("PDF packet").Left - 80) > 0.01 Then Err.Raise 5, , "Export moved the original shape."

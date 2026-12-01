@@ -7,7 +7,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>PPTimeline</AssemblyName>
     <RootNamespace>PPTimeline</RootNamespace>
-    <Version>2.7.5</Version>
+    <Version>2.8.0</Version>
     <Product>PPTimeline</Product>
     <Description>An animation timeline for Microsoft PowerPoint.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>

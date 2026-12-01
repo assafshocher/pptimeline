@@ -1,5 +1,9 @@
 # Mac interaction verification
 
+## Checks in 2.8.0
+
+In desktop PowerPoint a ten-slide fixture produced 15 PDF pages. Text extraction and pixel checks verified the selected builds in order. Adding a label and moving a box across empty space produced one page. A moving card preserved the last view with the label exposed. An exit, an opaque half-cover, and a shape moving off the slide each preserved an earlier view. A ring around a marker, a translucent highlight, and deleting a shape already hidden behind a card produced no extra pages. A slide that cleared at the last click ended on its visible text, and a completely blank source slide retained one page.
+
 ## Checks in 2.7.5
 
 In desktop PowerPoint, the previous build failed to open **After click 2** on a slide with 22 top-level objects whose native stacking positions ranged up to 48. The updated build rendered all 18 states on that slide and all 142 states across a 34-slide test presentation. Starting with keyboard focus in the thumbnail pane, the grouped-slide regression opened the slide canvas and matched every visible object in every state to its original PowerPoint shape ID. Exporting the same grouped slide produced an 18-page PDF with distinct Start and After click 2 pages.

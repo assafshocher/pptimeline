@@ -4,6 +4,8 @@ The Windows build runs the native WinForms canvas and palette on a GitHub-hosted
 
 ## Run the desktop test
 
+The bridge test also exports a slide whose shape moves through empty space and checks that the PDF contains one page. Adding an opaque cover over its destination must produce two pages.
+
 1. Install PPTimeline from the Windows release ZIP. Open a presentation in desktop PowerPoint in Normal view. Close the timeline with **×** and finish any slide show.
 2. In the extracted ZIP, open **Verification** and double-click **Verify Windows.cmd**. Keep the disposable test slide in front while the test runs. The launcher uses Windows PowerShell and the machine's existing script and Office security settings.
 3. Read the final result. The launcher prints the path to a new folder named **PPTimeline-verification-…** in your temporary directory. Open **result.json** for the Office version, completed checks and any failure. The folder also contains copies of the test presentation and screenshots of its own windows.

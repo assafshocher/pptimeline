@@ -2402,7 +2402,7 @@ final class TimelineController: NSObject, NSApplicationDelegate {
         let source = document.hasPrefix("/") ? URL(fileURLWithPath:document) : (remote?.scheme == nil ? nil : remote)
         let name = source?.lastPathComponent ?? (document as NSString).lastPathComponent
         picker.title = "Export timeline PDF"
-        picker.message = "Save the states of “" + name + "” as PDF pages."
+        picker.message = "Save the final views and the views before content disappears in “" + name + "”."
         picker.nameFieldStringValue = (name as NSString).deletingPathExtension + " - Timeline.pdf"
         picker.allowedContentTypes = [.pdf]
         picker.canCreateDirectories = true

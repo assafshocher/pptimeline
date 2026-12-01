@@ -25,9 +25,11 @@ If a zoomed or panned view prevents PPTimeline from locating the slide canvas, c
 
 Close the timeline with **×** and leave PowerPoint open. For an update from Cueweave, close its timeline first. The PPTimeline installer migrates the previous registration and keeps your existing preferences. For an update, run **Install PPTimeline.cmd** from the newly extracted package. To remove the Windows companion and its PowerPoint registration, run **Uninstall PPTimeline.cmd** from an extracted package. Presentations retain their native animations.
 
-## Export every state to PDF
+## Export a reading PDF
 
-In PowerPoint, choose **PPTimeline → Export timeline PDF** and choose a destination. Pages follow presentation order, with Start and one page per presenter click. A slide with no clicks contributes one page. Hidden slides are included. The add-in reports hidden slides and any approximations before publishing the PDF.
+Choose **PPTimeline → Export timeline PDF** and pick a filename. If text and objects build up or move through empty space, the PDF uses the final view. When visible content exits, moves off the slide, or another object covers it, the PDF also keeps the last view before the loss. If the last click clears the slide, the export ends on the last visible content. A blank slide still gets one page.
+
+PowerPoint renders a small visibility mask for each object. The exporter checks actual artwork and stacking, so a transparent opening or a translucent highlight can leave the content below it readable. As a rule of thumb, losing about 15% of the visible artwork in a tracked region is enough to keep an earlier page. Text boxes, groups and tables are measured in sections. **With Previous** and **After Previous** effects are evaluated together at their settled click. Hidden slides are included. PowerPoint reports hidden slides and approximations before saving.
 
 ## Verify on your Windows desktop
 

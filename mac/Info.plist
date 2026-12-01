@@ -6,8 +6,8 @@
 <key>CFBundleDisplayName</key><string>PPTimeline</string>
 <key>CFBundleExecutable</key><string>SlideFlowTimeline</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>14</string>
-<key>CFBundleShortVersionString</key><string>2.7.5</string>
+<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>2.8.0</string>
 <key>CFBundleIconFile</key><string>Timeline.icns</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>LSUIElement</key><true/>

@@ -21,6 +21,11 @@ interface IPPTimelineSmokeApplication {
         [In, MarshalAs(UnmanagedType.SafeArray, SafeArraySubType=VarEnum.VT_VARIANT)] ref object[] args);
 }
 public static class PPTimelineSmokeRunner {
+    public static string ExportPdf(object app, object deck, string directory, string destination) {
+        var args = new object[] { deck, directory, destination };
+        return Convert.ToString(((IPPTimelineSmokeApplication)app).Run(
+            "PPTimeline.ppam!TimelinePDF.TLBuildStatePDF", ref args));
+    }
     public static int Run(object app, string method, string directory) {
         var args = new object[] { directory };
         return Convert.ToInt32(((IPPTimelineSmokeApplication)app).Run(
@@ -125,6 +130,19 @@ try {
 
     Invoke-Bridge TLLiveStop
     $watching = $false
+    $workDir = $folder + [IO.Path]::DirectorySeparatorChar
+    $pdf = Join-Path $folder 'Motion only.pdf'
+    $result = [PPTimelineSmokeRunner]::ExportPdf($ppt, $deck, $workDir, $pdf)
+    if ($result -ne "OK`t1`t" -or !(Test-Path -LiteralPath $pdf)) { throw "Motion-only PDF should have one page. Received $result" }
+    $cover = $slide.Shapes.AddShape(1, 139, 75, 58, 48)
+    $cover.Fill.Solid()
+    $cover.Fill.Transparency = 0
+    $cover.Line.Visible = 0
+    [void]$slide.TimeLine.MainSequence.AddEffect($cover, 1, 0, 1)  # Appear on click
+    $pdf = Join-Path $folder 'Covered destination.pdf'
+    $result = [PPTimelineSmokeRunner]::ExportPdf($ppt, $deck, $workDir, $pdf)
+    if ($result -ne "OK`t2`t" -or !(Test-Path -LiteralPath $pdf)) { throw "Opaque cover should preserve the preceding state. Received $result" }
+    $cover.Delete()
     $deck.Save()
     # Reopen the exact saved bytes under a second path while Office releases
     # its original document and file handles.

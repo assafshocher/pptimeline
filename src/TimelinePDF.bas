@@ -21,11 +21,38 @@ Private Sub StripAnimations(ByVal page As Slide)
     Next i
 End Sub
 
+Public Function TLPosePDFShape(ByVal page As Slide, ByVal item As Shape, ByVal x As Single, ByVal y As Single, _
+                               ByVal w As Single, ByVal h As Single, ByVal folder As String, ByRef simplified As Boolean) As Shape
+    Dim widthPixels As Long, heightPixels As Long, fallback As Boolean, copy As Shape
+    If item.Visible <> msoTrue Then item.Visible = msoTrue
+    If Abs(item.Width - w) > 0.01 Or Abs(item.Height - h) > 0.01 Then
+        ' Native pictures can be scaled directly. For other artwork,
+        ' PowerPoint exports a vector when available so type and strokes
+        ' scale together, just as they do in the slide show.
+        If item.Type <> msoPicture And item.Type <> msoLinkedPicture Then
+            widthPixels = 2560
+            heightPixels = CLng(widthPixels * page.Parent.PageSetup.SlideHeight / page.Parent.PageSetup.SlideWidth)
+            If heightPixels > 3000 Then
+                heightPixels = 3000
+                widthPixels = CLng(heightPixels * page.Parent.PageSetup.SlideWidth / page.Parent.PageSetup.SlideHeight)
+            End If
+            Set copy = TLScaleArtwork(page, item, folder & "scaled.png", widthPixels, heightPixels, fallback, folder & "scaled.svg")
+            Set item = copy
+            If fallback Then simplified = True
+        End If
+        item.LockAspectRatio = msoFalse
+        item.Width = w
+        item.Height = h
+    End If
+    If Abs(item.Left - x) > 0.01 Then item.Left = x
+    If Abs(item.Top - y) > 0.01 Then item.Top = y
+    Set TLPosePDFShape = item
+End Function
+
 Private Sub SetPDFFrame(ByVal page As Slide, ByRef rows() As String, ByVal first As Long, ByVal after As Long, _
                         ByVal folder As String, ByRef simplified As Boolean)
-    Dim originals() As Shape, shown() As Boolean, fields() As String, item As Shape, copy As Shape
+    Dim originals() As Shape, shown() As Boolean, fields() As String, item As Shape
     Dim i As Long, z As Long, x As Single, y As Single, w As Single, h As Single
-    Dim widthPixels As Long, heightPixels As Long, fallback As Boolean
     StripAnimations page
     ReDim originals(0 To page.Shapes.Count)
     ReDim shown(0 To page.Shapes.Count)
@@ -41,31 +68,7 @@ Private Sub SetPDFFrame(ByVal page As Slide, ByRef rows() As String, ByVal first
         w = CSng(Val(fields(5)))
         h = CSng(Val(fields(6)))
         shown(z) = True
-        If item.Visible <> msoTrue Then item.Visible = msoTrue
-        If Abs(item.Width - w) > 0.01 Or Abs(item.Height - h) > 0.01 Then
-            ' Native pictures can be scaled directly. For other artwork,
-            ' PowerPoint exports a vector when available so type and strokes
-            ' scale together, just as they do in the slide show.
-            If item.Type <> msoPicture And item.Type <> msoLinkedPicture Then
-                If widthPixels = 0 Then
-                    widthPixels = 2560
-                    heightPixels = CLng(widthPixels * page.Parent.PageSetup.SlideHeight / page.Parent.PageSetup.SlideWidth)
-                    If heightPixels > 3000 Then
-                        heightPixels = 3000
-                        widthPixels = CLng(heightPixels * page.Parent.PageSetup.SlideWidth / page.Parent.PageSetup.SlideHeight)
-                    End If
-                End If
-                fallback = False
-                Set copy = TLScaleArtwork(page, item, folder & "scaled.png", widthPixels, heightPixels, fallback, folder & "scaled.svg")
-                Set item = copy
-                If fallback Then simplified = True
-            End If
-            item.LockAspectRatio = msoFalse
-            item.Width = w
-            item.Height = h
-        End If
-        If Abs(item.Left - x) > 0.01 Then item.Left = x
-        If Abs(item.Top - y) > 0.01 Then item.Top = y
+        Set item = TLPosePDFShape(page, item, x, y, w, h, folder, simplified)
     Next i
     For z = 1 To UBound(originals)
         If Not shown(z) Then
@@ -98,16 +101,33 @@ Private Function ExpandPDFSlide(ByVal scratch As Presentation, ByVal page As Sli
             Exit For
         End If
     Next i
-    ' Duplicate always inserts immediately after the original. Work backwards
-    ' so the final PDF reads Start, Click 1, Click 2, ... without reordering.
-    For state = lastState To 1 Step -1
-        Set copy = page.Duplicate.Item(1)
-        If copy.Shapes.Count <> page.Shapes.Count Then Err.Raise 5, , "PowerPoint changed the slide's objects while duplicating a state."
-        SetPDFFrame copy, rows, starts(state), starts(state + 1), folder, simplified
+    Dim keep() As Boolean, firstKept As Long, count As Long, analysisNotice As String
+    ReDim keep(0 To lastState)
+    keep(lastState) = True
+    If lastState > 0 Then
+        analysisNotice = TLSelectPDFPages(page, rows, starts, keep, folder)
+        If Len(analysisNotice) > 0 Then
+            For state = 0 To lastState
+                keep(state) = True
+            Next state
+            AddPDFWarning warnings, "Slide " & sourceIndex & ": kept every state because visibility analysis was unavailable. " & analysisNotice
+        End If
+    End If
+    For firstKept = 0 To lastState
+        If keep(firstKept) Then Exit For
+    Next firstKept
+    count = 1
+    For state = lastState To firstKept + 1 Step -1
+        If keep(state) Then
+            Set copy = page.Duplicate.Item(1)
+            If copy.Shapes.Count <> page.Shapes.Count Then Err.Raise 5, , "PowerPoint changed the slide's objects while duplicating a state."
+            SetPDFFrame copy, rows, starts(state), starts(state + 1), folder, simplified
+            count = count + 1
+        End If
     Next state
-    SetPDFFrame page, rows, starts(0), starts(1), folder, simplified
+    SetPDFFrame page, rows, starts(firstKept), starts(firstKept + 1), folder, simplified
     If simplified Then AddPDFWarning warnings, "Slide " & sourceIndex & ": PowerPoint simplified the appearance of scaled artwork."
-    ExpandPDFSlide = lastState + 1
+    ExpandPDFSlide = count
 End Function
 
 #If Mac Then
@@ -161,6 +181,7 @@ Public Function TLBuildStatePDF(ByVal source As Presentation, ByVal scratchDirec
     snapshot = scratchDirectory & "source.pptx"
     If Len(Dir$(snapshot)) > 0 Or Len(Dir$(outputFile)) > 0 Then Err.Raise 5, , "The temporary export path is already in use."
     If Len(Dir$(scratchDirectory & "scaled.png")) > 0 Or Len(Dir$(scratchDirectory & "scaled.svg")) > 0 Then Err.Raise 5, , "The temporary artwork path is already in use."
+    If Len(Dir$(scratchDirectory & "visibility.bmp")) > 0 Then Err.Raise 5, , "The temporary visibility path is already in use."
     freshOutput = True
     ownSnapshot = True
     stage = "Reading the current presentation"

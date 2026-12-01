@@ -2,7 +2,7 @@
 <customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
   <ribbon><tabs><tab id="sftTimelineTab" label="PPTimeline">
     <group id="sftTimelineOpen" label="Timeline"><button id="sftTimeline" label="Open timeline" imageMso="AnimationCustom" size="large" onAction="SFTShowTimeline" screentip="Show editable click states in this window"/>
-      <button id="sftExportPDF" label="Export timeline PDF" imageMso="FileSaveAsPdfOrXps" size="large" onAction="SFTExportPDF" screentip="Save each slide’s click states as PDF pages"/>
+      <button id="sftExportPDF" label="Export timeline PDF" imageMso="FileSaveAsPdfOrXps" size="large" onAction="SFTExportPDF" screentip="Keep the final view and earlier views before content disappears or is covered"/>
     </group>
   </tab></tabs></ribbon>
 </customUI>
