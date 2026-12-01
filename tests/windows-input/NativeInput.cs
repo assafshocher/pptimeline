@@ -26,8 +26,10 @@ namespace PPTimeline
         private static void Send(Control window, uint kind, int x, int y)
         {
             var xy = new IntPtr((y << 16) | (x & 0xffff));
+            // Dispatch synchronously. Pumping the desktop queue during this
+            // synthetic drag can insert a WM_MOUSEMOVE at the real cursor's
+            // position after capture changes, replacing the tested endpoint.
             SendMessage(window.Handle, kind, kind == Up ? IntPtr.Zero : new IntPtr(1), xy);
-            Application.DoEvents();
         }
 
         private static void CaptureFrame(Form window, string folder, string name, int expectedX, int expectedY, int emptyX, int emptyY)
