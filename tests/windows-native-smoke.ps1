@@ -69,16 +69,38 @@ function Assert-Pose([int]$state, [string]$id, [double]$x, [double]$y) {
 try {
     $deck = $ppt.Presentations.Add(-1)
     $slide = $deck.Slides.Add(1, 12)  # ppLayoutBlank
+    # Put a group behind the moving object so a native stacking position can
+    # differ from the index in the slide's top-level Shapes collection.
+    $tile = $slide.Shapes.AddShape(1, 240, 80, 40, 32)
+    $tile.Name = 'Group tile A'
+    $tile = $slide.Shapes.AddShape(1, 260, 96, 40, 32)
+    $tile.Name = 'Group tile B'
+    $group = $slide.Shapes.Range([object[]]@('Group tile A','Group tile B')).Group()
     $shape = $slide.Shapes.AddShape(1, 96, 64, 42, 32)
     $shape.Name = 'PPTimeline test object'
     $id = [string]$shape.Id
     $deck.SaveAs($path, 24)          # ppSaveAsOpenXMLPresentation
-    $deck.Windows.Item(1).Activate()
+    $editor = $deck.Windows.Item(1)
+    $editor.Activate()
+    $editor.ViewType = 9  # ppViewNormal
+    $thumbnails = @($editor.Panes | Where-Object { $_.ViewType -eq 11 })  # ppViewThumbnails
+    if ($thumbnails.Count -ne 1) { throw 'Expected a thumbnail pane in Normal view.' }
+    $thumbnails[0].Activate()
+    if ($editor.ActivePane.ViewType -ne 11) { throw 'Could not focus the thumbnail pane.' }
+    Invoke-Bridge TLStateStatus
     Invoke-Bridge TLStatus
     Invoke-Bridge TLLiveSteps
     $watching = $true
     Invoke-Bridge TLLoad
     Assert-Pose 0 $id 96 64
+    $rows = @([IO.File]::ReadAllLines($sceneFile) | Where-Object { $_.StartsWith("SHAPE`t0`t") })
+    if ($rows.Count -ne 2 -or $group.GroupItems.Count -ne 2) { throw 'Expected the group and moving shape at Start.' }
+    foreach ($row in $rows) {
+        $fields = $row.Split("`t")
+        if ($slide.Shapes.Item([int]$fields[7]).Id -ne [int]$fields[2]) {
+            throw 'A timeline object resolved to the wrong top-level shape.'
+        }
+    }
 
     $token = ([IO.File]::ReadAllLines($sceneFile)[0]).Split("`t")[1]
     [IO.File]::WriteAllText($requestFile, $token, [Text.Encoding]::ASCII)

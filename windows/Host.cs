@@ -77,9 +77,10 @@ namespace PPTimeline
         static string N(int value) { return value.ToString(CultureInfo.InvariantCulture); }
         static string N(float value) { return value.ToString("0.#####", CultureInfo.InvariantCulture); }
 
-        SlideGeometry Geometry()
+        SlideGeometry Geometry(bool forStateSelection = false)
         {
-            return office.Call("TLStatus") == 1 ? SlideGeometry.Read(Read("geometry.tsv")) : null;
+            int result = office.Call(forStateSelection ? "TLStateStatus" : "TLStatus");
+            return result == 1 ? SlideGeometry.Read(Read("geometry.tsv")) : null;
         }
         StepInfo ReadSteps() { return StepInfo.Read(Read("live-steps.tsv")); }
         void UpdateOutline()
@@ -150,7 +151,25 @@ namespace PPTimeline
                     return;
                 }
                 if (Owner == IntPtr.Zero) { Owner = editor; WindowBounds = NativeWindowInfo.Bounds(editor); }
-                var geo = Geometry();
+                int status = office.Call("TLStatus");
+                if (status == -1) {
+                    // The thumbnail pane can supply the slide and its clicks even
+                    // when PowerPoint cannot yet supply slide-canvas coordinates.
+                    Finish();
+                    Master();
+                    Paper = Viewport = Rectangle.Empty;
+                    Owner = editor;
+                    WindowBounds = NativeWindowInfo.Bounds(editor);
+                    UpdateOutline();
+                    var outline = ReadSteps();
+                    Visible = outline != null;
+                    slideKey = outline?.Key;
+                    LastClick = outline?.Last ?? 0;
+                    Notice = outline?.Reason ?? "";
+                    nextPoll = DateTime.UtcNow.AddSeconds(2);
+                    return;
+                }
+                var geo = status == 1 ? SlideGeometry.Read(Read("geometry.tsv")) : null;
                 if (geo == null) {
                     string context = Read("geometry.tsv");
                     if (context == "SHOW" || context == "SUSPEND" || context.StartsWith("IDLE", StringComparison.Ordinal)) {
@@ -224,13 +243,16 @@ namespace PPTimeline
         }
 
         const string FitMessage = "Choose Fit to Window in PowerPoint, then select a timeline state.";
-        void VerifyActive(bool requireCanvas)
+        void VerifyActive(bool requireCanvas, bool forStateSelection = false)
         {
             if (!Visible || !NativeWindowInfo.CanShow(Owner) || office.EditorWindow() != Owner)
                 throw new InvalidOperationException("Return to the PowerPoint window where you started this edit.");
-            var actual = Geometry();
+            var actual = Geometry(forStateSelection);
+            if (actual == null && forStateSelection)
+                throw new InvalidOperationException("Click inside the PowerPoint slide, then choose the timeline state again.");
             if (actual == null || actual.Key != slideKey)
                 throw new InvalidOperationException("The active slide changed. Choose a state on the current slide.");
+            if (forStateSelection) Position(Owner, actual);
             if (requireCanvas && (Viewport.IsEmpty || Paper != actual.Paper || WindowBounds != NativeWindowInfo.Bounds(Owner)))
                 throw new InvalidOperationException("The slide moved or was zoomed. Repeat the drag at the current zoom.");
         }
@@ -262,14 +284,14 @@ namespace PPTimeline
             Accept(fresh, target, slideKey);
         }
 
-        bool Action(Action work, bool requireCanvas, bool recover)
+        bool Action(Action work, bool requireCanvas, bool recover, bool forStateSelection = false)
         {
             if (closed || inCall) return false;
             inCall = true; Busy = true;
             int previous = State;
             try {
                 ChangedNow();
-                VerifyActive(requireCanvas);
+                VerifyActive(requireCanvas, forStateSelection);
                 work();
                 return true;
             } catch (Exception ex) {
@@ -300,7 +322,7 @@ namespace PPTimeline
                     if (result == 1) { Accept(Scene, index, slideKey); return; }
                 }
                 Finish(); LoadState(index);
-            }, false, true);
+            }, false, true, forStateSelection: index >= 0);
         }
 
         public void Append()
@@ -314,7 +336,7 @@ namespace PPTimeline
                 Require("TLAppendBridge");
                 LoadState(scene.LastClick + 1);
                 Notice = "";
-            }, false, true);
+            }, false, true, forStateSelection: true);
         }
 
         void RequireItem(TimelineItem item)
